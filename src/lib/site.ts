@@ -1,0 +1,18 @@
+// Company details shown on the public site. Check these before going live.
+export const SITE = {
+  address: ["Second Floor Genesis House", "1-2 The Grange, High Street,", "Westerham, England, TN16 1AH"],
+  companyNumber: "08371059", // read from a screenshot: confirm it
+  whatsapp: "",          // e.g. "447700900000" to show the WhatsApp button
+  social: { facebook: "", instagram: "", linkedin: "", twitter: "" }, // paste profile links
+  links: { cookie: "", privacy: "", terms: "" },                      // paste policy page links
+  trustpilot: "https://uk.trustpilot.com/search?query=Access%20Bureau",
+  // Google listings. Place IDs may be stored; reviews and ratings may not, so they are fetched live.
+  google: [
+    { branch: "Liverpool Street", placeId: "ChIJXW89GAQddkgRdXyy4azQC9A" },
+    { branch: "Victoria Street", placeId: "ChIJ_6n5ByEFdkgRwcFUPdpaAT8" },
+  ],
+};
+export const FLAG: Record<string, string> = { EUR: "eu", XCD: "ag", XOF: "sn" };
+export const flagClass = (code: string) => `fi fis fi-${FLAG[code] ?? code.slice(0, 2).toLowerCase()}`;
+export const writeReviewUrl = (placeId: string) => `https://search.google.com/local/writereview?placeid=${placeId}`;
+export const listingUrl = (placeId: string) => `https://www.google.com/maps/search/?api=1&query=Access+Bureau&query_place_id=${placeId}`;

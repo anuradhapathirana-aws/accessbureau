@@ -1,0 +1,31 @@
+:root{--navy:#10004f;--accent:#003882;--line:#dde3ea;--bg:#f5f7fa}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,Arial,sans-serif;background:var(--bg);color:#1b2430}
+a{color:var(--navy)}
+header{background:var(--navy);color:#fff;padding:12px 20px;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+header a{color:#fff;text-decoration:none}
+header .brand{font-weight:700;font-size:18px;margin-right:auto}
+main{max-width:1100px;margin:0 auto;padding:20px}
+h1{font-size:22px}h2{font-size:17px;margin-top:0}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px;overflow-x:auto}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:16px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px}
+.stat b{display:block;font-size:22px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+label{display:block;margin:8px 0;font-weight:600}
+label.check{font-weight:400;display:flex;gap:8px;align-items:center}
+input,select,textarea{display:block;width:100%;padding:8px;border:1px solid #b9c3cf;border-radius:6px;font:inherit;background:#fff;font-weight:400}
+input[type=checkbox]{width:auto}
+textarea{min-height:70px}
+button,.btn{background:var(--navy);color:#fff;border:0;border-radius:6px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+button.big{background:var(--accent);font-size:17px;padding:12px 24px}
+button.danger{background:#a32d2d}
+header button{background:transparent;border:1px solid #fff8}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}.row>*{flex:1 1 160px}.row>button{flex:0 0 auto;margin-bottom:8px}
+.msg{padding:10px 14px;border-radius:6px;margin-bottom:12px}
+.msg.ok{background:#e3f4e6}.msg.error{background:#fbe5e5}
+.badge{background:#e8eef6;border-radius:10px;padding:2px 9px;font-size:13px;white-space:nowrap}
+.narrow{max-width:520px;margin:0 auto}
+.muted{color:#5d6b7c}
+details{margin:6px 0}summary{cursor:pointer;font-weight:600}
