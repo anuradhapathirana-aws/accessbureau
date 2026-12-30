@@ -1,7 +1,7 @@
 "use server";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { run, requireUser } from "../lib/web";
+import { run, requireUser, clientIp } from "../lib/web";
 import * as auth from "../lib/auth";
 import * as R from "../lib/requests";
 import * as T from "../lib/transactions";
@@ -30,6 +30,7 @@ export async function submitAction(_: { error: string }, f: FormData): Promise<{
     ({ token } = await R.submitRequest({
       type: s(f, "type"), lines: orderLines(s(f, "lines")), branchId: n(f, "branchId"),
       date: s(f, "date"), time: s(f, "time"), name: s(f, "name"), email: s(f, "email"), phone: s(f, "phone"), notes: s(f, "notes"),
+      ip: await clientIp(),
     }));
   } catch (e) {
     if (!(e instanceof AppError)) console.error(e);
@@ -40,8 +41,9 @@ export async function submitAction(_: { error: string }, f: FormData): Promise<{
 
 export async function contactAction(f: FormData) {
   if (s(f, "website")) redirect("/contact"); // bot trap
-  await run("/contact#message", () => sendEnquiry({
+  await run("/contact#message", async () => sendEnquiry({
     branchId: Number(f.get("branchId")) || 0, name: s(f, "name"), email: s(f, "email"), phone: s(f, "phone"), message: s(f, "message"),
+    ip: await clientIp(),
   }), "Thank you. Your message has been sent to the branch");
 }
 
@@ -50,12 +52,15 @@ export async function confirmAction(f: FormData) {
   await run(`/confirm/${encodeURIComponent(token)}`, () => R.confirmByToken(token), "Thank you, your visit is confirmed");
 }
 
-export async function loginAction(f: FormData) {
+/** Returns the typed email with the error, so staff do not have to type it again. */
+export async function loginAction(_: { error: string; email: string }, f: FormData): Promise<{ error: string; email: string }> {
   const portal = s(f, "portal") === "head-office" ? "head-office" : "branch";
-  let token = "", error = "";
-  try { token = await auth.login(s(f, "email"), s(f, "password"), portal); }
-  catch (e) { if (!(e instanceof AppError)) console.error(e); error = e instanceof AppError ? e.message : "Sign in failed"; }
-  if (error) redirect(`/${portal}/login?error=${encodeURIComponent(error)}`);
+  let token: string;
+  try { token = await auth.login(s(f, "email"), s(f, "password"), portal, await clientIp()); }
+  catch (e) {
+    if (!(e instanceof AppError)) console.error(e);
+    return { error: e instanceof AppError ? e.message : "Sign in failed", email: s(f, "email") };
+  }
   (await cookies()).set("session", token, {
     httpOnly: true, sameSite: "lax", path: "/", maxAge: 36000,
     secure: (process.env.APP_URL ?? "").startsWith("https:"),

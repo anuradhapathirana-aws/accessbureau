@@ -35,7 +35,8 @@ allow them to be stored, so each page view makes one paid request per branch. Se
 - Recommended: run `db:setup` as the database owner, then run the app and worker with a second login that has only
   SELECT/INSERT/UPDATE/DELETE on the tables (plus sequence use), so it cannot switch off the append-only protections.
   This two-login arrangement has not been tested.
-- Arrange backups, a reverse proxy with HTTPS, and rate limiting on /request and the login pages.
+- Arrange backups and a reverse proxy with HTTPS that adds the visitor to X-Forwarded-For. Set TRUSTED_PROXY_HOPS to the
+  number of proxies, and block direct access to the app port, or the limits on sign-in, orders and messages can be avoided.
 - Check the company details in src/lib/site.ts and add social, policy and WhatsApp links there.
 - Replace public/brand/*.png (cut from screenshots) with the original logo and icon files.
 

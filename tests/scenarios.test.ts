@@ -27,7 +27,7 @@ let boss: User, london: User, bham: User, staff: User, londonId: number, bhamId:
 const day = new Date(Date.now() + 2 * 86400e3).toISOString().slice(0, 10);
 const submit = ({ currency = "EUR", amount = "500", shownRate, ...o }: any = {}) => R.submitRequest({
   type: "BUY", lines: [{ currency, amount, shownRate }] as { currency: string; amount: string; shownRate?: string }[], branchId: londonId, date: day, time: "11:00",
-  name: "Jane Doe", email: `c${Math.random().toString(36).slice(2)}@example.com`, phone: "07700 900123", ...o,
+  name: "Jane Doe", email: `c${Math.random().toString(36).slice(2)}@example.com`, phone: "07700 900123", ip: Math.random().toString(), ...o,
 });
 const status = async (id: number) => (await one("select status from customer_requests where id=$1", [id])).status;
 const shownRate = async (type: "BUY" | "SELL") => (await (await import("../src/lib/rates")).currentRate("EUR", type)).rate;
@@ -127,8 +127,8 @@ test("7: another branch cannot read or change anything", async () => {
   await assert.rejects(R.assignBranch(bham, id, bhamId, "steal"), /permission/);
   await assert.rejects(A.createUser(bham, { name: "x", email: "x@example.com", password: "Password-123", role: "SUPER_ADMIN", branchId: null }), /cannot create/);
   // wrong sign-in page is refused
-  await assert.rejects(auth.login("manager.liverpool@example.com", "Demo-password-1", "head-office"), /cannot sign in/);
-  assert.ok(await auth.login("manager.liverpool@example.com", "Demo-password-1", "branch"));
+  await assert.rejects(auth.login("manager.liverpool@example.com", "Demo-password-1", "head-office", "192.0.2.1"), /cannot sign in/);
+  assert.ok(await auth.login("manager.liverpool@example.com", "Demo-password-1", "branch", "192.0.2.1"));
 });
 
 test("8: records are append-only; corrections are reversals", async () => {
@@ -188,14 +188,65 @@ test("assigned staff, validation, mail outage and retry", async () => {
   assert.ok(await one("select 1 from system_notifications where title like 'Email delivery failed%'"));
 });
 
-test("lockout holds against parallel guesses and resets after it expires", async () => {
+const attempt = (email: string, password: string, ip: string) =>
+  auth.login(email, password, "branch", ip).then(() => "in", (e) => e.message as string);
+const count = (list: string[], re: RegExp) => list.filter((m) => re.test(m)).length;
+
+test("login limit holds against parallel guesses, only for that visitor, and ends after 15 minutes", async () => {
+  const email = "staff.victoria@example.com", attacker = "192.0.2.10", office = "192.0.2.11";
+  const tries = await Promise.all(Array.from({ length: 20 }, () => attempt(email, "wrong-password", attacker)));
+  assert.equal(count(tries, /Incorrect/), 5);
+  assert.equal(count(tries, /Too many/), 15);
+  assert.match(await attempt(email, "Demo-password-1", attacker), /Too many/);
+  assert.equal(await attempt(email, "Demo-password-1", office), "in"); // not locked out by someone else's guesses
+  await pool().query("update rate_limits set resets_at = now() - interval '1 second'");
+  assert.match(await attempt(email, "wrong-password", attacker), /Incorrect/);
+  assert.equal(await attempt(email, "Demo-password-1", attacker), "in");
+});
+
+test("login replies do not show whether an account exists", async () => {
+  const replies = async (email: string, ip: string) => {
+    const out = []; for (let i = 0; i < 7; i++) out.push(await attempt(email, "wrong-password", ip)); return out;
+  };
+  assert.deepEqual(await replies("nobody@example.com", "192.0.2.20"), await replies("staff.victoria@example.com", "192.0.2.21"));
+});
+
+test("login limits: many accounts from one address, one account from many; good logins are free; a reset clears them", async () => {
+  await pool().query("delete from rate_limits");
+  for (let i = 0; i < 25; i++) assert.equal(await attempt("staff.liverpool@example.com", "Demo-password-1", "192.0.2.30"), "in");
+  const spread = await Promise.all(Array.from({ length: 25 }, (_, i) => attempt(`guess${i}@example.com`, "wrong-password", "192.0.2.30")));
+  assert.equal(count(spread, /Incorrect/), 20);
+
   const email = "staff.victoria@example.com";
-  const bad = () => auth.login(email, "wrong-password", "branch").then(() => "in", (e) => e.message);
-  await Promise.all(Array.from({ length: 20 }, bad));
-  await assert.rejects(auth.login(email, "Demo-password-1", "branch"), /Too many/);
-  await pool().query("update branch_users set locked_until = now() - interval '1 second' where email=$1", [email]);
-  await bad();
-  assert.ok(await auth.login(email, "Demo-password-1", "branch"));
+  const many = await Promise.all(Array.from({ length: 35 }, (_, i) => attempt(email, "wrong-password", `198.51.100.${i}`)));
+  assert.equal(count(many, /Incorrect/), 30);
+  assert.match(await attempt(email, "Demo-password-1", "192.0.2.31"), /Too many/);
+  await A.resetPassword(boss, (await user(email)).id, "Demo-password-1");
+  assert.equal(await attempt(email, "Demo-password-1", "192.0.2.31"), "in");
+});
+
+test("orders and messages are limited per address; a refused order does not count", async () => {
+  const ip = "192.0.2.40";
+  await assert.rejects(submit({ ip, amount: "1" }), /minimum/);
+  for (let i = 0; i < 10; i++) await submit({ ip });
+  await assert.rejects(submit({ ip }), /Too many orders/);
+  assert.ok(await submit({ ip: "192.0.2.41" }));
+  const { sendEnquiry } = await import("../src/lib/contact");
+  const send = (i: number) => sendEnquiry({ branchId: londonId, name: "Limit Test", email: `limit${i}@example.com`, phone: "", message: "Hello there", ip });
+  for (let i = 0; i < 5; i++) await send(i);
+  await assert.rejects(send(5), /Too many messages/);
+});
+
+test("the visitor's address cannot be faked with a header", async () => {
+  const { visitorIp } = await import("../src/lib/limits");
+  assert.equal(visitorIp("1.1.1.1, 203.0.113.9", 1), "203.0.113.9"); // 1.1.1.1 was typed in by the visitor
+  assert.equal(visitorIp("1.1.1.1, 203.0.113.9, 10.0.0.1", 2), "203.0.113.9");
+  assert.equal(visitorIp("203.0.113.9", 2), "203.0.113.9");
+  assert.equal(visitorIp("::ffff:203.0.113.9", 1), "203.0.113.9");
+  assert.equal(visitorIp("2001:db8:1:2:3:4:5:6", 1), visitorIp("2001:0db8:1:2::9", 1));
+  assert.notEqual(visitorIp("2001:db8:1:2::1", 1), visitorIp("2001:db8:1:3::1", 1));
+  assert.equal(visitorIp("::1", 1), "0:0:0:0::/64");
+  for (const bad of [null, "", "nonsense"]) assert.equal(visitorIp(bad, 1), "unknown");
 });
 
 test("accepted bookings cannot be rejected; card money stays out of cash records", async () => {
@@ -227,10 +278,10 @@ test("Google reviews are read with attribution, and a Google outage is harmless"
 
 test("website enquiry goes only to the branch, and is rate limited", async () => {
   const { sendEnquiry } = await import("../src/lib/contact");
-  const e = { branchId: londonId, name: "Visitor", email: "visitor@example.org", phone: "", message: "Do you have yen?" };
+  const e = { branchId: londonId, name: "Visitor", email: "visitor@example.org", phone: "", message: "Do you have yen?", ip: "192.0.2.50" };
   for (let i = 0; i < 3; i++) await sendEnquiry(e);
   await assert.rejects(sendEnquiry(e), /Too many/);
-  const sent = await rows("select to_email from email_notifications where template_key='website_enquiry'");
+  const sent = await rows("select to_email from email_notifications where template_key='website_enquiry' and body like '%visitor@example.org%'");
   assert.deepEqual([sent.length, ...new Set(sent.map((m) => m.to_email))], [3, "liverpool@example.com"]);
 });
 
@@ -328,7 +379,7 @@ test("ExchangeRates.dev: live rates first, daily as backup, bad or old data is n
 test("setup can be run again on a live database without changing it", async () => {
   await A.saveOrderSettings(boss, { ...SET, sell: "12" });
   await setupDatabase({});
-  assert.deepEqual(await rows("select name from schema_migrations order by name"), [{ name: "001_rates_and_ordering.sql" }, { name: "002_multi_currency_orders.sql" }, { name: "003_branch_map_position.sql" }]);
+  assert.deepEqual(await rows("select name from schema_migrations order by name"), [{ name: "001_rates_and_ordering.sql" }, { name: "002_multi_currency_orders.sql" }, { name: "003_branch_map_position.sql" }, { name: "004_rate_limits.sql" }]);
   assert.equal((await one("select value from settings where key='sell_lock_hours'")).value, "12");
   await A.saveOrderSettings(boss, SET);
 });

@@ -9,6 +9,7 @@ import { currentRate, price, TxType } from "./rates";
 import { orderSettings } from "./settings";
 import { parseHours, slotsFor } from "./hours";
 import { hoursText } from "./pricing";
+import { hit } from "./limits";
 
 export const STATUS_LABEL: Record<string, string> = {
   NEW: "New Request", PENDING_REVIEW: "Pending Review", ACCEPTED: "Accepted", REJECTED: "Rejected",
@@ -153,6 +154,7 @@ export interface Submission {
   type: string; lines: OrderLine[]; branchId: number | null;
   date?: string; time?: string; // optional, but both or neither
   name: string; email: string; phone: string; notes?: string;
+  ip: string; // from clientIp(), to limit orders per visitor
 }
 export const MAX_LINES = 4;
 
@@ -171,6 +173,8 @@ export async function submitRequest(s: Submission): Promise<{ id: number; refere
   const visit = s.date || s.time ? parseVisit(s.date ?? "", s.time ?? "") : null;
 
   return tx(async (c) => {
+    // Inside the transaction, so only orders that are really placed count.
+    if (!(await hit("orderIp", s.ip, c))) fail("Too many orders from your internet connection just now. Please call the branch");
     if (visit) await assertFuture(c, visit);
     const recent = await one(
       `select count(distinct r.lead_id)::int n from customer_requests r join customers c on c.id=r.customer_id

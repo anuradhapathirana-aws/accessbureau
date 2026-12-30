@@ -1,5 +1,5 @@
 import { LoginForm } from "../../login-form";
-import type { Search } from "../../../lib/web";
-export default async function Page({ searchParams }: { searchParams: Search }) {
-  return <LoginForm portal="branch" title="Branch sign in" q={await searchParams} />;
+export const metadata = { title: "Branch sign in | Access Bureau" };
+export default function Page() {
+  return <LoginForm portal="branch" />;
 }

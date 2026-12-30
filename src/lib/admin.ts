@@ -1,6 +1,7 @@
 import { one, rows, tx, pool } from "./db";
 import { fail, notFound } from "./errors";
 import { parseHours } from "./hours";
+import { clearAccountLimits } from "./limits";
 import { SETTING_KEYS, type OrderSettings } from "./settings";
 import { User, require_, isHeadOffice, hashPassword, logActivity } from "./auth";
 
@@ -67,7 +68,8 @@ async function target(user: User, id: number) {
 }
 export async function resetPassword(user: User, id: number, password: string) {
   const t = await target(user, id);
-  await pool().query("update branch_users set password_hash=$2, failed_logins=0, locked_until=null where id=$1", [id, hashPassword(password)]);
+  const u = await one("update branch_users set password_hash=$2 where id=$1 returning email", [id, hashPassword(password)]);
+  await clearAccountLimits(u.email);
   await pool().query("delete from sessions where user_id=$1", [id]);
   await logActivity(user, "user.reset_password", { userId: id }, pool(), t.branch_id);
 }

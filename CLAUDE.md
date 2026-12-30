@@ -15,9 +15,9 @@ for emails and rates. No PHP, no ORM, no separate API. Next.js is newer than mos
 
 - **Public website: accepted by the user for now.** Do not restyle it unless asked. Its open items are in "Still to do".
 - **Next: backend work**, in the order given in "Still to do", stage 3.
-- **Before the first backend task, check the setup:** a PostgreSQL the user has installed, a `.env` made from
-  `.env.example`, and the databases `accessbureau` and `accessbureau_test`. Earlier work used a temporary database that is
-  gone, so expect to run setup and the test-data import again. If something is missing, help the user with that first.
+- **Setup on the user's computer is done:** PostgreSQL 18 (Windows service, port 5432), `.env`, and the databases
+  `accessbureau` (demo and test data loaded) and `accessbureau_test`. The app's login is `accessbureau`; the `postgres`
+  password is in `.env`. After adding a migration, run setup again.
 - Check `git status`: if the work so far is still uncommitted, say so and offer to commit it before changing anything.
 
 ## How to work with the user (always follow)
@@ -110,6 +110,7 @@ $env:TEST_DATABASE_URL="postgres://USER:PASSWORD@localhost:5432/accessbureau_tes
 | `src/lib/requests.ts` | Order workflow, statuses, branch isolation |
 | `src/lib/transactions.ts` | Money: start, payments, completion, void, reversal |
 | `src/lib/auth.ts` | Login, sessions, permissions, activity log |
+| `src/lib/limits.ts` | Limits on sign-in attempts, orders and messages, and the visitor's IP address |
 | `src/lib/rates.ts` | ExchangeRates.dev sync, old-rate check, guaranteed rate (`rateFor`) |
 | `src/lib/pricing.ts`, `hours.ts` | Pure calculations shared by browser and server: prices, opening hours, time slots |
 | `src/lib/public.ts` | `publicRates()`: the only source of rates for public pages |
@@ -142,6 +143,8 @@ A change flows: form -> `actions.ts` -> `src/lib` -> PostgreSQL. Put rules in `s
   one branch seeing another's data. Any other staff query must filter by `user.branch_id` (null means Head Office).
 - Check permissions on the server with `require_()` or `requireUser()`. Hiding a button is not a check.
 - Report a record in another branch as "Not found", so IDs cannot be probed.
+- Limit every public form and sign-in with `hit()` from `limits.ts`, and get the address only from `clientIp()`: visitors can
+  fake the `x-forwarded-for` header. Sign-in replies must not show whether an account exists.
 
 **Data**
 - Pass values as SQL parameters (`$1`), never by joining strings.
@@ -216,8 +219,8 @@ Update this list as items are finished.
 - [ ] Policy pages and FAQs, with text supplied by the client
 
 **Stage 3: backend (next, in this order)**
-- [ ] 1. Login and form protection: limits per IP address on staff login, orders and the contact form. Do this first, as
-      customer login will reuse it. See "Known security risks"
+- [x] 1. Login and form protection (`limits.ts`). Wrong passwords per 15 minutes: 5 per account and address, 20 per address,
+      30 per account in total. Per hour and address: 10 orders, 5 messages
 - [ ] 2. Two-step login for staff
 - [ ] 3. Customer accounts: optional registration, saved details, order history. Ordering without an account must keep working
 - [ ] 4. Rate alerts by email, with an unsubscribe link
@@ -232,11 +235,10 @@ with someone else's address and read their orders)? Password or emailed sign-in 
 - [ ] Trustpilot invitation emails; rate comparison table; announcements; editable FAQs; daily report
 
 **Known security risks: raise these again until fixed**
-- **High:** no limits per IP address. One person can try many accounts, send many orders, or lock staff out on purpose, since
-  5 wrong passwords lock an account for 15 minutes. Staff have no two-step login.
+- **High:** staff have no two-step login (stage 3, step 2). Until then, someone with 6 or more internet addresses can still
+  lock one staff account for 15 minutes at a time.
 - **High:** the old site's database export, with real customer details, is inside the web folder
   (`C:\laragon\www\accessbro`). The user should move it outside `C:\laragon\www`.
-- **Medium:** "Too many attempts" on the login page shows that an account exists.
 - **Medium:** running the app with a database login that cannot switch off the append-only triggers is untested.
 
 **Before launch**
@@ -246,6 +248,8 @@ with someone else's address and read their orders)? Password or emailed sign-in 
       system's looks about 600 m too far north)
 - [ ] Link repeat customers; each order currently creates a new `customers` row (needs compliance advice)
 - [ ] Backups, error monitoring, HTTPS and SMTP
+- [ ] Set `TRUSTED_PROXY_HOPS` to match the hosting and block direct access to the app port, or the limits can be avoided
+- [ ] Privacy policy: the limits keep visitors' IP addresses for up to about an hour
 - [ ] Anti-money-laundering advice: ID checks store only the document type and last 4 characters
 - [ ] Contact map: OpenStreetMap's free server has no guarantee; the live site uses Mapbox. Ask the client for their key
 - [ ] Independent security test

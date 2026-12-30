@@ -1,6 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
 import { one, rows, pool, Db } from "./db";
 import { fail } from "./errors";
+import { countLogin, loginSucceeded } from "./limits";
 
 export type Permission =
   | "request.view" | "request.manage" | "request.process" | "request.assign_staff" | "request.route"
@@ -46,25 +47,21 @@ export async function loadUser(id: number): Promise<User | null> {
   return { ...u, permissions: new Set(perms.map((p) => p.permission)) };
 }
 
-export async function login(email: string, password: string, portal: "head-office" | "branch"): Promise<string> {
-  const u = await one("select * from branch_users where email=$1", [email.trim().toLowerCase()]);
+// Checked when the account does not exist, so the reply takes as long as for a real one.
+const NO_ACCOUNT = `${"0".repeat(32)}:${"0".repeat(128)}`;
+
+export async function login(typed: string, password: string, portal: "head-office" | "branch", ip: string): Promise<string> {
+  const email = typed.trim().toLowerCase();
+  await countLogin(email, ip); // before the password check, so parallel guesses cannot slip past the limit
   const generic = "Incorrect email or password, or this account cannot sign in here";
-  if (!u) fail(generic);
-  // Count the attempt before checking the password, atomically, so parallel guesses cannot slip past the lock.
-  // An expired lock restarts the count.
-  const slot = await one(
-    `update branch_users set
-       failed_logins = case when locked_until is not null then 1 else failed_logins + 1 end,
-       locked_until = case when locked_until is null and failed_logins + 1 >= 5 then now() + interval '15 minutes' end
-     where id=$1 and (locked_until is null or locked_until <= now()) returning id`, [u.id]);
-  if (!slot) fail("Too many attempts. Try again in 15 minutes");
-  if (!verifyPassword(password, u.password_hash)) {
-    await logActivity(null, "login.failed", { userId: u.id }, pool(), u.branch_id);
+  const u = await one("select * from branch_users where email=$1", [email]);
+  if (!verifyPassword(password, u?.password_hash ?? NO_ACCOUNT) || !u) {
+    await logActivity(null, "login.failed", { userId: u?.id ?? null }, pool(), u?.branch_id);
     fail(generic);
   }
   const user = await loadUser(u.id);
   if (!user || isHeadOffice(user) !== (portal === "head-office")) fail(generic);
-  await pool().query("update branch_users set failed_logins=0, locked_until=null where id=$1", [u.id]);
+  await loginSucceeded(email, ip);
   const token = randomBytes(32).toString("base64url");
   await pool().query("insert into sessions(token_hash,user_id,expires_at) values ($1,$2, now() + interval '10 hours')",
     [sha(token), u.id]);

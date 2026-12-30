@@ -1,10 +1,14 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { userFromToken, can, type Permission } from "./auth";
 import { AppError } from "./errors";
+import { visitorIp } from "./limits";
 
 export async function currentUser() {
   return userFromToken((await cookies()).get("session")?.value);
+}
+export async function clientIp() {
+  return visitorIp((await headers()).get("x-forwarded-for"));
 }
 export async function requireUser(permission?: Permission) {
   const u = await currentUser();
