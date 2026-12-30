@@ -18,7 +18,7 @@ Needs Node 20.9+ and PostgreSQL 14+.
 - Branch: /branch/login. Demo accounts: manager.liverpool@example.com and staff.liverpool@example.com
   (also victoria), password Demo-password-1
 
-Demo exchange rates are made up. Before real use, set rates under Rates or add an APILayer key.
+Demo exchange rates are made up. Before real use, set rates under Rates or add an ExchangeRates.dev key (EXCHANGERATES_KEY).
 
 ## Google reviews
 The "Write a review" buttons work without any setup. To show reviews on the site, create a Google Cloud API key with

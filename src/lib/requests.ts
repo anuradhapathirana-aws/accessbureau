@@ -1,10 +1,14 @@
 import { randomBytes } from "node:crypto";
+import Decimal from "decimal.js";
 import type pg from "pg";
 import { one, rows, tx, pool, Db } from "./db";
 import { AppError, fail, notFound } from "./errors";
 import { User, require_, can, isHeadOffice, logActivity } from "./auth";
 import { queueEmail } from "./email";
-import { currentRate, TxType } from "./rates";
+import { currentRate, price, TxType } from "./rates";
+import { orderSettings } from "./settings";
+import { parseHours, slotsFor } from "./hours";
+import { hoursText } from "./pricing";
 
 export const STATUS_LABEL: Record<string, string> = {
   NEW: "New Request", PENDING_REVIEW: "Pending Review", ACCEPTED: "Accepted", REJECTED: "Rejected",
@@ -20,11 +24,18 @@ export const CLOSED = ["REJECTED", "COMPLETED", "CANCELLED", "NO_SHOW"];
 const appUrl = () => process.env.APP_URL || "http://localhost:3000";
 export const fmtVisit = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)} at ${v.slice(11, 16)}`;
 
+const TRACK = `select r.*, coalesce(r.rate_expires_at > now(), false) rate_locked,
+       c.name customer_name, c.email customer_email, b.name branch_name, b.address branch_address,
+       b.phone branch_phone, a.visit_at
+     from customer_requests r join customers c on c.id=r.customer_id left join branches b on b.id=r.branch_id
+     left join customer_appointments a on a.request_id=r.id and a.current`;
+
 /** The single branch-isolation rule: every staff read and write of a request goes through here. */
 export async function getRequest(user: User, id: number, db: Db = pool(), lock = false) {
   require_(user, "request.view");
   const r = await one(
-    `select r.*, c.name customer_name, c.email customer_email, c.phone customer_phone,
+    `select r.*, coalesce(r.rate_expires_at > now(), false) rate_locked,
+       c.name customer_name, c.email customer_email, c.phone customer_phone,
        b.name branch_name, b.address branch_address, b.phone branch_phone, a.visit_at
      from customer_requests r
      join customers c on c.id = r.customer_id
@@ -58,13 +69,36 @@ export async function notify(db: Db, requestId: number | null, branchId: number 
      where active and (branch_id = $1 or role in ('SUPER_ADMIN','HO_ADMIN'))`, [branchId, requestId, title]);
 }
 
+const ukTime = (d: Date) => d.toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" });
+/** What the customer has been promised about the rate. Shown on the tracking page and in emails. */
+export function rateNote(r: any): string {
+  if (!r.rate_expires_at) return "The exchange rate is confirmed at the branch.";
+  const until = ukTime(r.rate_expires_at);
+  if (r.rate_expires_at <= new Date()) return `Your rate guarantee ended on ${until}. The rate on the day of your visit applies.`;
+  const terms = "It covers the amount ordered, if you complete your order at the branch by then. After that, the rate on the day applies.";
+  return r.type === "BUY" && r.prep !== "READY"
+    ? `Your rate is held while we prepare your order, then for ${hoursText(r.rate_ready_hours)} once it is ready to collect, and no later than ${until}. ${terms}`
+    : `Your rate is guaranteed until ${until}. ${terms}`;
+}
+
+/** Progress shown to the customer. `at` is the last step reached. */
+export function trackSteps(r: any): { steps: string[]; at: number } {
+  const steps = r.type === "BUY" ? ["Received", "Confirmed", "Being prepared", "Ready to collect", "Completed"] : ["Received", "Confirmed", "Completed"];
+  if (r.status === "COMPLETED") return { steps, at: steps.length - 1 };
+  const serving = ["CUSTOMER_ARRIVED", "VERIFICATION", "PROCESSING", "AWAITING_PAYMENT", "AWAITING_HANDOVER"].includes(r.status);
+  if (r.type === "BUY" && (serving || r.prep === "READY")) return { steps, at: 3 };
+  if (r.type === "BUY" && r.prep === "PREPARING") return { steps, at: 2 };
+  return { steps, at: r.accepted_at ? 1 : 0 };
+}
+
 export function mailVars(r: any, extra: Record<string, string> = {}): Record<string, string> {
   return {
     name: r.customer_name, reference: r.reference, type: r.type === "BUY" ? "Buy currency" : "Sell currency",
     currency: r.currency, amount: `${r.amount} ${r.currency}`, branch: r.branch_name ?? "To be assigned",
     address: r.branch_address ?? "", phone: r.branch_phone ?? "our head office",
-    visit: r.visit_at ? fmtVisit(r.visit_at) : "", status: STATUS_LABEL[r.status],
-    link: `${appUrl()}/confirm/${r.confirm_token}`, message: "", ...extra,
+    visit: r.visit_at ? fmtVisit(r.visit_at) : "No time chosen. Please visit during opening hours", status: STATUS_LABEL[r.status],
+    link: `${appUrl()}/confirm/${r.confirm_token}`, message: "",
+    rate: `${Number(r.quoted_rate)} ${r.currency} per £1`, total: r.quoted_gbp ? `£${r.quoted_gbp}` : "confirmed at the branch", rate_note: rateNote(r), ...extra,
   };
 }
 
@@ -111,56 +145,87 @@ async function setVisit(c: pg.PoolClient, requestId: number, visit: string) {
   await c.query("insert into customer_appointments(request_id, visit_at) values ($1,$2)", [requestId, visit]);
 }
 
-export interface Submission {
-  type: string; currency: string; amount: string; branchId: number | null;
-  date: string; time: string; name: string; email: string; phone: string; notes?: string;
+export interface OrderLine {
+  currency: string; amount: string;
+  shownRate?: string;           // the rate on the customer's screen; the server never uses it as the price
 }
+export interface Submission {
+  type: string; lines: OrderLine[]; branchId: number | null;
+  date?: string; time?: string; // optional, but both or neither
+  name: string; email: string; phone: string; notes?: string;
+}
+export const MAX_LINES = 4;
 
-export async function submitRequest(s: Submission): Promise<{ id: number; reference: string }> {
+/** Saves an online order. Each currency becomes its own request, joined by lead_id, with one reference stem and one email. */
+export async function submitRequest(s: Submission): Promise<{ id: number; reference: string; token: string }> {
   const type = (s.type === "BUY" || s.type === "SELL" ? s.type : fail("Choose Buy or Sell")) as TxType;
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(s.amount) || Number(s.amount) <= 0) fail("Enter a valid amount");
+  if (!s.lines.length) fail("Add a currency to your order");
+  if (s.lines.length > MAX_LINES) fail(`You can order up to ${MAX_LINES} currencies at a time`);
+  if (new Set(s.lines.map((l) => l.currency)).size !== s.lines.length) fail("Each currency can only be added once");
+  for (const l of s.lines) if (!/^\d{1,7}(\.\d{1,2})?$/.test(l.amount) || Number(l.amount) <= 0) fail("Enter a valid amount");
   const name = s.name.trim(), email = s.email.trim().toLowerCase(), phone = s.phone.trim(), notes = (s.notes ?? "").trim();
   if (name.length < 2 || name.length > 100) fail("Enter your name");
   if (!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email) || email.length > 200) fail("Enter a valid email address");
   if (!/^[+\d][\d ()-]{6,24}$/.test(phone)) fail("Enter a valid telephone number");
   if (notes.length > 1000) fail("Additional information is too long");
-  const visit = parseVisit(s.date, s.time);
+  const visit = s.date || s.time ? parseVisit(s.date ?? "", s.time ?? "") : null;
 
   return tx(async (c) => {
-    await assertFuture(c, visit);
+    if (visit) await assertFuture(c, visit);
     const recent = await one(
-      `select count(*)::int n from customer_requests r join customers c on c.id=r.customer_id
+      `select count(distinct r.lead_id)::int n from customer_requests r join customers c on c.id=r.customer_id
        where c.email=$1 and r.created_at > now() - interval '1 hour'`, [email], c);
     if (recent.n >= 5) fail("Too many requests from this email address. Please call the branch");
-    if (s.branchId && !(await one("select 1 from branches where id=$1 and active", [s.branchId], c)))
-      fail("That branch is not available");
-    const { rate } = await currentRate(s.currency, type, c);
+    const branch = s.branchId ? (await one("select opening_hours from branches where id=$1 and active", [s.branchId], c)) ?? fail("That branch is not available") : null;
+    const hours = branch && parseHours(branch.opening_hours);
+    if (visit && hours && !slotsFor(hours, visit.slice(0, 10)).includes(visit.slice(11, 16)))
+      fail("The branch is not open for collection at that time. Choose another time");
+
+    const lines: (OrderLine & { rate: string; gbp: string })[] = [];
+    for (const l of s.lines) {
+      if (!(await one("select 1 from currencies where code=$1 and web_visible", [l.currency], c))) fail(`${l.currency} is not available online. Please call the branch`);
+      const { rate, mid, stale } = await currentRate(l.currency, type, c);
+      if (stale) fail(`Online ordering for ${l.currency} is paused while we update the rate. Please call the branch`);
+      if (l.shownRate && Number(l.shownRate) !== Number(rate)) fail(`The ${l.currency} rate has just changed. Check the new total and send your order again`);
+      lines.push({ ...l, rate, gbp: price(type, l.amount, rate, mid, "0").gbp });
+    }
+    const total = lines.reduce((sum, l) => sum.plus(l.gbp), new Decimal(0));
+    const set = await orderSettings(c);
+    if (total.lt(set.minOrder)) fail(`The minimum online order is £${set.minOrder}`);
+    const lock = type === "BUY" ? (set.buyReady > 0 ? set.buyMax : 0) : set.sell;
+
     const cust = await one("insert into customers(name,email,phone) values ($1,$2,$3) returning id", [name, email, phone], c);
-    const { reference } = await one(
+    const { reference: stem } = await one(
       "select 'AB-REQ-' || to_char(now(),'YYYY') || '-' || lpad(nextval('request_ref_seq')::text, 5, '0') as reference", [], c);
-    const { id } = await one(
-      `insert into customer_requests(reference,customer_id,branch_id,type,currency,amount,quoted_rate,notes,status,confirm_token)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,'NEW',$9) returning id`,
-      [reference, cust.id, s.branchId, type, s.currency, s.amount, rate, notes, randomBytes(24).toString("base64url")], c);
-    await setVisit(c, id, visit);
-    await c.query(
-      "insert into request_status_history(request_id,new_status,branch_id,comment) values ($1,'NEW',$2,'Submitted online')",
-      [id, s.branchId]);
-    if (s.branchId) await c.query("insert into branch_request_assignments(request_id,to_branch_id,reason) values ($1,$2,'Customer choice')", [id, s.branchId]);
-    await notify(c, id, s.branchId, s.branchId ? `New request ${reference} from ${name}` : `New unassigned request ${reference}`);
-    const r = await one(
-      `select r.*, c.name customer_name, b.name branch_name, a.visit_at from customer_requests r
-       join customers c on c.id=r.customer_id left join branches b on b.id=r.branch_id
-       join customer_appointments a on a.request_id=r.id and a.current where r.id=$1`, [id], c);
-    await queueEmail(c, "request_received", id, email, mailVars(r));
-    return { id, reference };
+    let lead = 0;
+    for (const [i, l] of lines.entries()) {
+      const { id } = await one("select nextval(pg_get_serial_sequence('customer_requests','id'))::int id", [], c);
+      lead ||= id;
+      await c.query(
+        `insert into customer_requests(id,lead_id,reference,customer_id,branch_id,type,currency,amount,quoted_rate,notes,confirm_token,quoted_gbp,rate_ready_hours,rate_expires_at,status)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, case when $14::numeric > 0 then now() + $14::numeric * interval '1 hour' end, 'NEW')`,
+        [id, lead, i ? `${stem}-${i + 1}` : stem, cust.id, s.branchId, type, l.currency, l.amount, l.rate, notes,
+          randomBytes(24).toString("base64url"), l.gbp, type === "BUY" ? set.buyReady : null, lock]);
+      if (visit) await setVisit(c, id, visit);
+      await c.query(
+        "insert into request_status_history(request_id,new_status,branch_id,comment) values ($1,'NEW',$2,'Submitted online')", [id, s.branchId]);
+      if (s.branchId) await c.query("insert into branch_request_assignments(request_id,to_branch_id,reason) values ($1,$2,'Customer choice')", [id, s.branchId]);
+    }
+    await notify(c, lead, s.branchId, `${s.branchId ? `New request ${stem} from ${name}` : `New unassigned request ${stem}`}${lines.length > 1 ? ` (${lines.length} currencies)` : ""}`);
+    const r = (await rows(`${TRACK} where r.id=$1`, [lead], c))[0];
+    await queueEmail(c, "request_received", lead, email, mailVars(r, {
+      currency: lines.map((l) => l.currency).join(", "),
+      amount: lines.map((l) => `${new Decimal(l.amount).toFixed(2)} ${l.currency}`).join(" + "),
+      rate: lines.map((l) => `${Number(l.rate)} ${l.currency} per £1`).join(", "), total: `£${total.toFixed(2)}`,
+    }));
+    return { id: lead, reference: stem, token: r.confirm_token };
   });
 }
 
 export function accept(user: User, id: number) {
   return act(user, id, "request.manage", UNREVIEWED, async (c, r) => {
     if (r.accepted_at) fail("This request has already been accepted");
-    await assertFuture(c, r.visit_at).catch(() => { throw new AppError("The visit time has passed. Reschedule first"); });
+    if (r.visit_at) await assertFuture(c, r.visit_at).catch(() => { throw new AppError("The visit time has passed. Reschedule first"); });
     await c.query("update customer_requests set accepted_by=$2, accepted_at=now() where id=$1", [id, user.id]);
     await setStatus(c, r, user, "ACCEPTED");
     await queueEmail(c, "request_accepted", id, r.customer_email, mailVars(r));
@@ -218,19 +283,36 @@ export function confirmByStaff(user: User, id: number) {
     await markConfirmed(c, r, user);
   });
 }
-export async function findByToken(token: string, db: Db = pool(), lock = false) {
-  return one(
-    `select r.*, c.name customer_name, c.email customer_email, b.name branch_name, b.address branch_address,
-       b.phone branch_phone, a.visit_at
-     from customer_requests r join customers c on c.id=r.customer_id left join branches b on b.id=r.branch_id
-     left join customer_appointments a on a.request_id=r.id and a.current
-     where r.confirm_token=$1 ${lock ? "for update of r" : ""}`, [token], db);
+/** Every currency in the order that a private customer link belongs to, first line first. Empty if the link is wrong. */
+export function findOrder(token: string, db: Db = pool(), lock = false): Promise<any[]> {
+  return rows(`${TRACK} where r.lead_id = (select lead_id from customer_requests where confirm_token=$1)
+     order by r.id ${lock ? "for update of r" : ""}`, [token], db);
 }
 export function confirmByToken(token: string) {
   return tx(async (c) => {
-    const r = (await findByToken(token, c, true)) ?? notFound();
-    if (!r.accepted_at || !["ACCEPTED", "RESCHEDULED"].includes(r.status)) fail("There is nothing to confirm");
-    await markConfirmed(c, r, null);
+    const all = await findOrder(token, c, true);
+    if (!all.length) notFound();
+    const ready = all.filter((r) => r.accepted_at && ["ACCEPTED", "RESCHEDULED"].includes(r.status));
+    if (!ready.length) fail("There is nothing to confirm");
+    for (const r of ready) await markConfirmed(c, r, null);
+  });
+}
+
+/** Tells the customer how far their currency order has got. Separate from the status, so the visit workflow is unchanged. */
+export function setPrep(user: User, id: number, prep: string) {
+  return act(user, id, "request.manage", BOOKED, async (c, r) => {
+    if (!r.accepted_at) fail("Accept the request first");
+    if (r.type !== "BUY") fail("There is no currency to prepare for a Sell request");
+    if (prep !== "PREPARING" && prep !== "READY") fail("Unknown step");
+    if (r.prep === prep || r.prep === "READY") fail("That has already been recorded");
+    // Being ready starts the shorter guarantee, but never extends the latest time already promised.
+    r.rate_expires_at = (await one(
+      `update customer_requests set prep=$2, updated_at=now(),
+         rate_expires_at = case when $2='READY' then least(rate_expires_at, now() + rate_ready_hours * interval '1 hour') else rate_expires_at end
+       where id=$1 returning rate_expires_at`, [id, prep], c)).rate_expires_at;
+    r.prep = prep;
+    await setStatus(c, r, user, r.status, prep === "READY" ? "Currency ready to collect" : "Currency being prepared");
+    if (prep === "READY") await queueEmail(c, "order_ready", id, r.customer_email, mailVars(r));
   });
 }
 
@@ -284,7 +366,7 @@ export function assignBranch(user: User, id: number, branchId: number, reason: s
     await c.query("insert into branch_request_assignments(request_id,from_branch_id,to_branch_id,assigned_by,reason) values ($1,$2,$3,$4,$5)",
       [id, r.branch_id, branchId, user.id, reason]);
     // The new branch must accept it again.
-    await c.query("update customer_requests set branch_id=$2, assigned_staff_id=null, accepted_by=null, accepted_at=null where id=$1", [id, branchId]);
+    await c.query("update customer_requests set branch_id=$2, assigned_staff_id=null, accepted_by=null, accepted_at=null, prep='NONE' where id=$1", [id, branchId]);
     r.branch_id = branchId;
     await setStatus(c, r, user, "PENDING_REVIEW", `Assigned by Head Office. ${reason}`);
     await notify(c, id, branchId, `Request ${r.reference} assigned to your branch`);

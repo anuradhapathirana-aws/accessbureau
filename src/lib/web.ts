@@ -22,6 +22,7 @@ export async function run(back: string, fn: () => Promise<unknown>, ok = "Saved"
     if (!(e instanceof AppError)) console.error(e);
     q = `error=${encodeURIComponent(e instanceof AppError ? e.message : "Something went wrong. Please try again")}`;
   }
-  redirect(`${back}${back.includes("?") ? "&" : "?"}${q}`);
+  const [path, part] = back.split("#");
+  redirect(`${path}${path.includes("?") ? "&" : "?"}${q}${part ? `#${part}` : ""}`);
 }
 export type Search = Promise<Record<string, string | undefined>>;

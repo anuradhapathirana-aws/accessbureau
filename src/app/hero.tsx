@@ -3,12 +3,14 @@ import { useState } from "react";
 import Link from "next/link";
 import type { Rate } from "../lib/public";
 import { flagClass, SITE } from "../lib/site";
+import { SearchSelect } from "./search-select";
+import { foreignFor, gbpFor, grouped } from "../lib/pricing";
 
-const money = (n: number) => (Number.isFinite(n) ? n.toFixed(2) : "");
 type Type = "BUY" | "SELL";
 
-function Tabs({ cls, type, setType }: { cls: string; type: Type; setType: (t: Type) => void }) {
-  return (<div className={cls}>{(["BUY", "SELL"] as const).map((t) =>
+/** Buy and Sell above the Home page heading. The calculator beside it follows. */
+function Tabs({ type, setType }: { type: Type; setType: (t: Type) => void }) {
+  return (<div className="htabs">{(["BUY", "SELL"] as const).map((t) =>
     <button key={t} type="button" aria-pressed={type === t} onClick={() => setType(t)}>{t === "BUY" ? "Buy" : "Sell"} Currency</button>)}</div>);
 }
 
@@ -17,31 +19,38 @@ export function Widget({ rates, type, setType }: { rates: Rate[]; type: Type; se
   // Whichever box was typed in last is kept; the other is calculated from it.
   const [entry, setEntry] = useState<{ box: "gbp" | "fx"; value: string }>({ box: "fx", value: "" });
   const r = rates.find((x) => x.code === code) ?? rates[0];
-  const rate = r ? Number(type === "BUY" ? r.buy : r.sell) : 0;
-  const typed = /^\d{1,7}(\.\d{0,2})?$/.test(entry.value) ? Number(entry.value) : NaN;
-  const gbp = entry.box === "gbp" ? entry.value : money(typed / rate);
-  const fx = entry.box === "fx" ? entry.value : money(typed * rate);
   if (!r) return null;
-  const box = (which: "gbp" | "fx", label: string) => (
-    <label>{label}<span className="field">
+  const buying = type === "BUY", rate = buying ? r.buy : r.sell;
+  const swap = () => setType(buying ? "SELL" : "BUY");
+  const gbp = entry.box === "gbp" ? entry.value : gbpFor(entry.value, rate);
+  const fx = entry.box === "fx" ? entry.value : foreignFor(entry.value, rate);
+
+  const box = (which: "gbp" | "fx", label: string) => {
+    const unit = which === "gbp" ? "GBP" : r.code, value = which === "gbp" ? gbp : fx;
+    return (<label>{label} <b>{unit}</b><span className="field">
       <span className={which === "gbp" ? "fi fi-gb" : `fi fi-${flagClass(r.code).split("fi-")[1]}`} />
-      <input inputMode="decimal" placeholder="0.00" value={which === "gbp" ? gbp : fx} aria-label={`${label} (${which === "gbp" ? "GBP" : r.code})`}
-        onChange={(e) => setEntry({ box: which, value: e.target.value })} /></span></label>);
+      <input inputMode="decimal" placeholder="0.00" autoComplete="off" aria-label={`${label}, ${unit}`}
+        value={entry.box === which || !Number(value) ? value : grouped(value)}
+        onChange={(e) => setEntry({ box: which, value: e.target.value.replace(/[,\s£]/g, "") })} /></span></label>);
+  };
 
   return (
       <form className="widget" action="/request">
-        <Tabs cls="wtabs" type={type} setType={setType} />
+        <div className="whead"><h2 aria-live="polite">{buying ? "Buy" : "Sell"} Currency</h2>
+          <button type="button" onClick={swap}>{buying ? "Sell" : "Buy"} instead</button></div>
         <input type="hidden" name="type" value={type} />
-        <input type="hidden" name="amount" value={Number(fx) > 0 ? Number(fx).toFixed(2) : ""} />
+        <input type="hidden" name="amount" value={gbpFor(fx, rate) ? Number(fx).toFixed(2) : ""} />
         <div className="body">
-          <label>Select Currency<select name="currency" value={r.code} onChange={(e) => setCode(e.target.value)}>
-            {rates.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select></label>
+          <SearchSelect label="Select Currency" name="currency" value={r.code} onChange={setCode} options={rates.map((x) => ({ value: x.code, label: x.name, hint: x.code }))} />
           <div className="pair">
-            {type === "BUY" ? <>{box("gbp", "I have")}{box("fx", "I want to buy")}</> : <>{box("fx", "I have")}{box("gbp", "I want to get")}</>}
+            {buying ? box("gbp", "You pay") : box("fx", "You give us")}
+            <button type="button" className="swap" onClick={swap}
+              aria-label={`Switch to ${buying ? "selling" : "buying"}`} title={`Switch to ${buying ? "selling" : "buying"}`}><span aria-hidden="true">⇄</span></button>
+            {buying ? box("fx", "You receive") : box("gbp", "We pay you")}
           </div>
-          <div className="quote">Today&apos;s Best Exchange Rate<strong>1 GBP = {rate.toFixed(6)} {r.code}</strong>
+          <div className="quote">Today&apos;s Best Exchange Rate<strong>1 GBP = {Number(rate).toFixed(6)} {r.code}</strong>
             {r.sample ? "Sample rate for demonstration" : "Online rate only - rates in branch will differ"}</div>
-          <button className="go"><span>{type === "BUY" ? "Buy" : "Sell"} currency</span><span aria-hidden="true">›</span></button>
+          <button className="go"><span>{buying ? "Buy" : "Sell"} currency</span><span aria-hidden="true">›</span></button>
         </div>
       </form>
   );
@@ -52,7 +61,7 @@ export function Hero({ rates }: { rates: Rate[] }) {
   return (
     <div className="hero"><div className="wrap">
       <div>
-        <Tabs cls="htabs" type={type} setType={setType} />
+        <Tabs type={type} setType={setType} />
         {type === "BUY"
           ? <h1>Spend your money on <span className="y">your holiday</span><br />not on your currency.</h1>
           : <h1>Back from <span className="y">your holiday?</span><br />Sell us your leftover currency.</h1>}
@@ -89,8 +98,7 @@ export function BuyHero({ rates }: { rates: Rate[] }) {
 }
 
 export function SellHero({ rates }: { rates: Rate[] }) {
-  // The calculator opens on the Buy tab, as on the current Access Bureau site.
-  const [type, setType] = useState<Type>("BUY");
+  const [type, setType] = useState<Type>("SELL");
   return (
     <div className="hero wave"><div className="wrap">
       <div>

@@ -6,8 +6,8 @@ let lastSync = 0;
 console.log("Worker running");
 for (;;) {
   try {
-    // Hourly; check your APILayer plan's monthly limit and raise RATE_SYNC_MINUTES if needed.
-    if (process.env.APILAYER_KEY && Date.now() - lastSync > Number(process.env.RATE_SYNC_MINUTES || 60) * 60_000) {
+    // Two requests per sync: every 15 minutes is 192 a day, within the free plan's 1,000.
+    if (process.env.EXCHANGERATES_KEY && Date.now() - lastSync > Number(process.env.RATE_SYNC_MINUTES || 15) * 60_000) {
       lastSync = Date.now();
       await syncRates().catch((e) => console.error("Rate sync failed:", e.message));
     }

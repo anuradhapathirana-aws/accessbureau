@@ -15,24 +15,32 @@ import { AppError, fail } from "../lib/errors";
 const s = (f: FormData, k: string) => String(f.get(k) ?? "");
 const n = (f: FormData, k: string) => Number(f.get(k)) || null;
 
-export async function submitAction(f: FormData) {
+/** The order lines posted by the form. Only text fields are taken; submitRequest checks them. */
+function orderLines(json: string): R.OrderLine[] {
+  let list: unknown;
+  try { list = JSON.parse(json); } catch { fail("Your order could not be read. Please try again"); }
+  if (!Array.isArray(list)) fail("Your order could not be read. Please try again");
+  return (list as any[]).slice(0, R.MAX_LINES + 1).map((l) => ({ currency: String(l?.currency ?? ""), amount: String(l?.amount ?? ""), shownRate: String(l?.shownRate ?? "") }));
+}
+
+export async function submitAction(_: { error: string }, f: FormData): Promise<{ error: string }> {
   if (s(f, "website")) redirect("/request"); // bot trap
-  let ref = "", error = "";
+  let token = "";
   try {
-    ({ reference: ref } = await R.submitRequest({
-      type: s(f, "type"), currency: s(f, "currency"), amount: s(f, "amount"), branchId: n(f, "branchId"),
+    ({ token } = await R.submitRequest({
+      type: s(f, "type"), lines: orderLines(s(f, "lines")), branchId: n(f, "branchId"),
       date: s(f, "date"), time: s(f, "time"), name: s(f, "name"), email: s(f, "email"), phone: s(f, "phone"), notes: s(f, "notes"),
     }));
   } catch (e) {
     if (!(e instanceof AppError)) console.error(e);
-    error = e instanceof AppError ? e.message : "Something went wrong. Please try again";
+    return { error: e instanceof AppError ? e.message : "Something went wrong. Please try again" };
   }
-  redirect(error ? `/request?error=${encodeURIComponent(error)}` : `/request?done=${ref}`);
+  redirect(`/confirm/${token}?ok=${encodeURIComponent("Order received. We have emailed you a link to this page, where you can follow your order")}`);
 }
 
 export async function contactAction(f: FormData) {
   if (s(f, "website")) redirect("/contact"); // bot trap
-  await run("/contact", () => sendEnquiry({
+  await run("/contact#message", () => sendEnquiry({
     branchId: Number(f.get("branchId")) || 0, name: s(f, "name"), email: s(f, "email"), phone: s(f, "phone"), message: s(f, "message"),
   }), "Thank you. Your message has been sent to the branch");
 }
@@ -76,6 +84,7 @@ export async function requestAction(f: FormData) {
     confirm: () => R.confirmByStaff(user, id),
     cancel: () => R.cancel(user, id, reason),
     noshow: () => R.markNoShow(user, id),
+    prep: () => R.setPrep(user, id, s(f, "prep")),
     arrive: () => R.markArrived(user, id),
     verify: () => R.verifyCustomer(user, id, s(f, "idType"), s(f, "last4"), f.has("checked")),
     start: () => T.startTransaction(user, id, {
@@ -113,7 +122,7 @@ export async function branchAction(f: FormData) {
   const user = await requireUser("branches.manage");
   await run("/panel/branches", () => A.saveBranch(user, n(f, "id"), {
     code: s(f, "code"), name: s(f, "name"), address: s(f, "address"), phone: s(f, "phone"), email: s(f, "email"),
-    hours: s(f, "hours"), active: f.has("active"), managerId: n(f, "managerId"),
+    hours: s(f, "hours"), latitude: s(f, "latitude"), longitude: s(f, "longitude"), active: f.has("active"), managerId: n(f, "managerId"),
   }));
 }
 
@@ -148,8 +157,9 @@ export async function hoPermissionsAction(f: FormData) {
 export async function rateAction(f: FormData) {
   const user = await requireUser("rates.manage");
   await run("/panel/rates", async () => {
-    if (s(f, "op") === "sync") await syncRates().catch((e) => fail(e.message));
-    else await A.saveRate(user, s(f, "currency"), s(f, "mid"), s(f, "buy"), s(f, "sell"));
+    if (s(f, "op") === "settings") await A.saveOrderSettings(user, { buyReady: s(f, "buyReady"), buyMax: s(f, "buyMax"), sell: s(f, "sell"), minOrder: s(f, "minOrder") });
+    else if (s(f, "op") === "sync") await syncRates().catch((e) => fail(e.message));
+    else await A.saveRate(user, s(f, "currency"), s(f, "mid"), s(f, "buy"), s(f, "sell"), f.has("visible"));
   });
 }
 

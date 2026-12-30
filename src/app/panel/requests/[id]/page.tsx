@@ -3,13 +3,15 @@ import { requireUser, type Search } from "../../../../lib/web";
 import { can, isHeadOffice } from "../../../../lib/auth";
 import { getRequest, fmtVisit, UNREVIEWED, BOOKED, CLOSED, STATUS_LABEL } from "../../../../lib/requests";
 import { legs } from "../../../../lib/transactions";
-import { currentRate } from "../../../../lib/rates";
+import { rateFor } from "../../../../lib/rates";
 import { rows, one } from "../../../../lib/db";
 import { AppError } from "../../../../lib/errors";
 import { requestAction } from "../../../actions";
+import { SearchSelect } from "../../../search-select";
 import { Messages, Status, when } from "../../../ui";
 
-const methodSelect = (value = "CASH") => <select name="method" defaultValue={value}><option value="CASH">Cash</option><option value="CARD">Card</option><option value="BANK_TRANSFER">Bank transfer</option></select>;
+const methodSelect = (label: string, value = "CASH") => <SearchSelect label={label} name="method" defaultValue={value}
+  options={[{ value: "CASH", label: "Cash" }, { value: "CARD", label: "Card" }, { value: "BANK_TRANSFER", label: "Bank transfer" }]} />;
 
 export default async function RequestPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Search }) {
   const u = await requireUser("request.view");
@@ -25,8 +27,11 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
      where t.request_id=$1 and ($2::int is null or t.branch_id=$2) order by t.id`, [id, u.branch_id]);
   const t = txs.find((x) => x.state === "OPEN");
   const paid = t ? (await rows("select direction from transaction_payments where transaction_id=$1", [t.id])).map((p) => p.direction) : [];
-  const rate = r.status === "VERIFICATION" ? await currentRate(r.currency, r.type) : null;
+  const rate = r.status === "VERIFICATION" ? await rateFor(r) : null;
   const visit = await one("select * from customer_visit_records where request_id=$1", [id]);
+
+  const others = await rows(
+    "select id, reference, currency, amount, status from customer_requests where lead_id=$1 and id<>$2 and ($3::int is null or branch_id=$3) order by id", [r.lead_id, id, u.branch_id]);
 
   const manage = can(u, "request.manage") && !!r.branch_id;
   const process = can(u, "request.process") && !!r.branch_id;
@@ -41,28 +46,36 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
     <Messages q={await searchParams} />
     <div className="card"><table><tbody>
       <tr><th>Customer</th><td>{r.customer_name} · {r.customer_email} · {r.customer_phone}</td></tr>
-      <tr><th>Request</th><td>{r.type === "BUY" ? "Buy" : "Sell"} {r.amount} {r.currency} (quoted {r.quoted_rate} per £1)</td></tr>
+      <tr><th>Request</th><td>{r.type === "BUY" ? "Buy" : "Sell"} {r.amount} {r.currency} (quoted {r.quoted_rate} per £1{r.quoted_gbp && `, £${r.quoted_gbp}`})</td></tr>
+      {others.length > 0 && <tr><th>Same order</th><td>{others.map((o) => <div key={o.id}><a href={`/panel/requests/${o.id}`}>{o.reference}</a> {o.amount} {o.currency} <Status s={o.status} /></div>)}
+        <span className="muted">Handle each currency in turn.</span></td></tr>}
+      <tr><th>Rate guarantee</th><td>{r.rate_expires_at ? `${r.rate_locked ? "Until" : "Ended"} ${when(r.rate_expires_at)}` : "None"}</td></tr>
+      {r.prep !== "NONE" && <tr><th>Preparation</th><td>{r.prep === "READY" ? "Ready to collect" : "Being prepared"}</td></tr>}
       <tr><th>Branch</th><td>{r.branch_name ?? "Unassigned"}</td></tr>
-      <tr><th>Visit</th><td>{r.visit_at && fmtVisit(r.visit_at)}{r.accepted_at ? ` · accepted ${when(r.accepted_at)}` : " · not yet accepted"}</td></tr>
+      <tr><th>Visit</th><td>{r.visit_at ? fmtVisit(r.visit_at) : "No time chosen"}{r.accepted_at ? ` · accepted ${when(r.accepted_at)}` : " · not yet accepted"}</td></tr>
       {r.notes && <tr><th>Customer notes</th><td>{r.notes}</td></tr>}
       {visit && <tr><th>Visit record</th><td>Arrived {when(visit.arrived_at)}{visit.id_type && ` · ${visit.id_type} ending ${visit.id_last4}`}</td></tr>}
     </tbody></table></div>
 
     {(!CLOSED.includes(r.status) || r.status === "NO_SHOW") && <div className="card"><h2>Next step</h2>
       {manage && UNREVIEWED.includes(r.status) && !r.accepted_at && <Form op="accept"><button className="big">Accept request</button></Form>}
+      {manage && r.type === "BUY" && BOOKED.includes(r.status) && r.accepted_at && r.prep !== "READY" && <div className="row">
+        {r.prep === "NONE" && <Form op="prep"><input type="hidden" name="prep" value="PREPARING" /><button>Mark as being prepared</button></Form>}
+        <Form op="prep"><input type="hidden" name="prep" value="READY" /><button>Ready to collect: email customer</button></Form></div>}
       {process && BOOKED.includes(r.status) && r.accepted_at && <Form op="arrive"><button className="big">MARK CUSTOMER ARRIVED</button></Form>}
       {process && r.status === "CUSTOMER_ARRIVED" && <Form op="verify">
-        <div className="row"><label>ID type<select name="idType"><option>Passport</option><option>Driving licence</option><option>National ID card</option></select></label>
+        <div className="row"><SearchSelect label="ID type" name="idType" options={["Passport", "Driving licence", "National ID card"].map((x) => ({ value: x, label: x }))} />
           <label>Last 4 characters of ID number<input name="last4" required maxLength={4} /></label></div>
         <label className="check"><input type="checkbox" name="checked" required />I have checked the customer&apos;s details and identification</label>
         <button className="big">Record verification</button></Form>}
       {process && rate && <Form op="start">
-        <p>Current rate: <strong>{rate.rate}</strong> {r.currency} per £1. Quoted at request: {r.quoted_rate}.</p>
+        <p>{rate.locked ? "Guaranteed rate" : "Current rate"}: <strong>{rate.rate}</strong> {r.currency} per £1. Quoted at request: {r.quoted_rate}.</p>
+        {rate.stale && <p className="msg error" role="alert">Automatic rates have not updated for over 24 hours. Ask Head Office to check the rate before you continue.</p>}
         <input type="hidden" name="shownRate" value={rate.rate} />
         <div className="row">
           <label>Actual amount ({r.currency})<input name="amount" defaultValue={r.amount} required /></label>
           <label>Fee (£)<input name="fee" defaultValue="0" /></label>
-          <label>Payment method for the £ side{methodSelect()}</label>
+          {methodSelect("Payment method for the £ side")}
           {can(u, "rate.override") && <label>Override rate (optional)<input name="overrideRate" /></label>}
         </div>
         <label>Internal notes<textarea name="notes" /></label>
@@ -77,7 +90,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
           return <Form op="pay" key={dir}><h2>{title}</h2>
             <input type="hidden" name="direction" value={dir} />
             <div className="row"><label>Amount counted<input name="amount" required inputMode="decimal" /></label>
-              {l[dir].currency === "GBP" ? <label>Method{methodSelect(t.payment_method)}</label> : <input type="hidden" name="method" value="CASH" />}
+              {l[dir].currency === "GBP" ? methodSelect("Method", t.payment_method) : <input type="hidden" name="method" value="CASH" />}
               <label>Transaction reference (if any)<input name="externalRef" /></label>
               <label>Payment evidence note<input name="evidence" /></label></div>
             <label className="check"><input type="checkbox" name="confirmed" required />I confirm this has physically happened</label>
@@ -107,15 +120,12 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
 
     {(can(u, "request.assign_staff") || (isHeadOffice(u) && can(u, "request.route"))) && !CLOSED.includes(r.status) && <div className="card"><h2>Management</h2>
       {isHeadOffice(u) && can(u, "request.route") && <>
-        <Form op="assignBranch"><div className="row"><label>Assign or transfer to<select name="branchId">
-          {(await rows("select id,name from branches where active and id is distinct from $1 order by code", [r.branch_id])).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </select></label><label>Reason<input name="message" /></label><button>Move</button></div></Form>
-        <Form op="priority"><div className="row"><label>Priority<select name="priority" defaultValue={r.priority}><option>NORMAL</option><option>HIGH</option><option>URGENT</option></select></label><button>Set</button></div></Form>
+        <Form op="assignBranch"><div className="row"><SearchSelect label="Assign or transfer to" name="branchId"
+          options={(await rows("select id,name from branches where active and id is distinct from $1 order by code", [r.branch_id])).map((b) => ({ value: String(b.id), label: b.name }))} /><label>Reason<input name="message" /></label><button>Move</button></div></Form>
+        <Form op="priority"><div className="row"><SearchSelect label="Priority" name="priority" defaultValue={r.priority} options={["NORMAL", "HIGH", "URGENT"].map((x) => ({ value: x, label: x }))} /><button>Set</button></div></Form>
       </>}
-      {can(u, "request.assign_staff") && r.branch_id && <Form op="assignStaff"><div className="row"><label>Assigned staff<select name="staffId" defaultValue={r.assigned_staff_id ?? ""}>
-        <option value="">Anyone at the branch</option>
-        {(await rows("select id,name from branch_users where branch_id=$1 and active order by name", [r.branch_id])).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-      </select></label><button>Assign</button></div></Form>}
+      {can(u, "request.assign_staff") && r.branch_id && <Form op="assignStaff"><div className="row"><SearchSelect label="Assigned staff" name="staffId" defaultValue={String(r.assigned_staff_id ?? "")}
+        options={[{ value: "", label: "Anyone at the branch" }, ...(await rows("select id,name from branch_users where branch_id=$1 and active order by name", [r.branch_id])).map((s) => ({ value: String(s.id), label: s.name }))]} /><button>Assign</button></div></Form>}
     </div>}
 
     {txs.length > 0 && <div className="card"><h2>Transactions</h2><table><tbody>

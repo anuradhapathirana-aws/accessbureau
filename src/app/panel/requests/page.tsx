@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireUser, type Search } from "../../../lib/web";
 import { listRequests, fmtVisit, STATUS_LABEL } from "../../../lib/requests";
+import { SearchSelect } from "../../search-select";
 import { Status } from "../../ui";
 
 export default async function Requests({ searchParams }: { searchParams: Search }) {
@@ -11,7 +12,8 @@ export default async function Requests({ searchParams }: { searchParams: Search 
     <h1>Customer requests</h1>
     <form className="card row">
       <label>Reference, name or phone<input name="q" defaultValue={q.q} /></label>
-      <label>Status<select name="status" defaultValue={q.status ?? ""}><option value="">All</option>{Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+      <SearchSelect label="Status" name="status" defaultValue={q.status ?? ""}
+        options={[{ value: "", label: "All" }, ...Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }))]} />
       {!u.branch_id && <label className="check"><input type="checkbox" name="unassigned" value="1" defaultChecked={!!q.unassigned} />Unassigned only</label>}
       <button>Search</button>
     </form>

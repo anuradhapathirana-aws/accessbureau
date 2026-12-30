@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { pool, one } from "./db";
+import { pool, one, tx } from "./db";
 import { hashPassword } from "./auth";
 import { TEMPLATES } from "./email";
 
@@ -62,11 +62,24 @@ const CURRENCIES: [string, string, number, number][] = [
   ["BHD", "Bahraini Dinar", 2, 0],
 ];
 
+/** Runs each file in db/migrations once, in name order, each in its own transaction. */
+async function migrate() {
+  await pool().query("create table if not exists schema_migrations (name text primary key, at timestamptz not null default now())");
+  const dir = join(process.cwd(), "db/migrations");
+  for (const name of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) await tx(async (c) => {
+    await c.query("lock table schema_migrations in exclusive mode");
+    if (await one("select 1 from schema_migrations where name=$1", [name], c)) return;
+    await c.query(readFileSync(join(dir, name), "utf8"));
+    await c.query("insert into schema_migrations(name) values ($1)", [name]);
+  });
+}
+
 export async function setupDatabase(o: { adminEmail?: string; adminPassword?: string; demo?: boolean }) {
   const db = pool();
   await db.query(readFileSync(join(process.cwd(), "db/schema.sql"), "utf8"));
   await db.query("create table if not exists settings (key text primary key, value text not null)");
   await db.query("insert into settings values ('sender_name','Access Bureau'),('sender_email','no-reply@example.com') on conflict do nothing");
+  await migrate();
   for (const p of PERMISSIONS) await db.query("insert into branch_permissions values ($1,$1) on conflict do nothing", [p]);
   for (const [key, name, ho, perms] of ROLES) {
     const isNew = await db.query("insert into branch_roles values ($1,$2,$3) on conflict do nothing", [key, name, ho]);
@@ -89,14 +102,15 @@ export async function setupDatabase(o: { adminEmail?: string; adminPassword?: st
     if (process.env.NODE_ENV === "production") throw new Error("Demo data is not allowed in production");
     for (const [code, , , rate] of CURRENCIES.filter((x) => x[3] > 0))
       await db.query("insert into exchange_rates(currency,mid_rate,source) values ($1,$2,'DEMO - not a real rate') on conflict do nothing", [code, rate]);
-    for (const [n, city, key, address, phone, hours] of [
-      ["001", "Liverpool Street", "liverpool", "57 Liverpool Street, London, UK, EC2M 7PR", "020 7283 3597", "Mon - Fri: 08:00 - 19:00 | Saturday: 09:30 - 17:00 | Sunday: 10:00 - 16:00"],
-      ["002", "Victoria Street", "victoria", "201 Victoria Street, London, UK, SW1E 5NE", "020 7828 2747", "Mon - Fri: 08:00 - 19:15 | Saturday: 09:00 - 19:00 | Sunday: 09:00 - 17:00"],
+    for (const [n, city, key, address, phone, hours, lat, lon] of [
+      ["001", "Liverpool Street", "liverpool", "57 Liverpool Street, London, UK, EC2M 7PR", "020 7283 3597", "Mon - Fri: 08:00 - 19:00 | Saturday: 09:30 - 17:00 | Sunday: 10:00 - 16:00", "51.523350", "-0.077440"],
+      ["002", "Victoria Street", "victoria", "201 Victoria Street, London, UK, SW1E 5NE", "020 7828 2747", "Mon - Fri: 08:00 - 19:15 | Saturday: 09:00 - 19:00 | Sunday: 09:00 - 17:00", "51.496710", "-0.144850"],
     ]) {
       const b = await one(
-        `insert into branches(code,name,address,phone,email,opening_hours) values ($1,$2,$3,$4,$5,$6)
-         on conflict (code) do update set name=excluded.name returning id`,
-        [n, city, address, phone, `${key}@example.com`, hours]);
+        `insert into branches(code,name,address,phone,email,opening_hours,latitude,longitude) values ($1,$2,$3,$4,$5,$6,$7,$8)
+         on conflict (code) do update set name=excluded.name,
+           latitude=coalesce(branches.latitude, excluded.latitude), longitude=coalesce(branches.longitude, excluded.longitude) returning id`,
+        [n, city, address, phone, `${key}@example.com`, hours, lat, lon]);
       for (const [who, role] of [["manager", "BRANCH_MANAGER"], ["staff", "BRANCH_STAFF"]])
         await db.query("insert into branch_users(email,name,password_hash,role,branch_id) values ($1,$2,$3,$4,$5) on conflict do nothing",
           [`${who}.${key}@example.com`, `${city} ${who}`, hashPassword("Demo-password-1"), role, b.id]);

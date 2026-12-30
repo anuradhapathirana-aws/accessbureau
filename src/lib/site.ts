@@ -1,9 +1,12 @@
 // Company details shown on the public site. Check these before going live.
 export const SITE = {
   address: ["Second Floor Genesis House", "1-2 The Grange, High Street,", "Westerham, England, TN16 1AH"],
-  companyNumber: "08371059", // read from a screenshot: confirm it
-  whatsapp: "",          // e.g. "447700900000" to show the WhatsApp button
-  social: { facebook: "", instagram: "", linkedin: "", twitter: "" }, // paste profile links
+  companyNumber: "08311059",
+  orderPhone: "0207 828 2747", // for orders over £3,000
+  // WhatsApp and social links are from the old site's code: confirm they are still in use.
+  whatsapp: "447715006605",
+  social: { facebook: "https://www.facebook.com/profile.php?id=100089796757594", instagram: "https://www.instagram.com/accessbureaufx/",
+    linkedin: "https://www.linkedin.com/company/access-bureau-limited/about/", twitter: "https://twitter.com/AccessBureaufx" },
   links: { cookie: "", privacy: "", terms: "" },                      // paste policy page links
   trustpilot: "https://uk.trustpilot.com/search?query=Access%20Bureau",
   // Google listings. Place IDs may be stored; reviews and ratings may not, so they are fetched live.

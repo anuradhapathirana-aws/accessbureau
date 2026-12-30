@@ -29,3 +29,16 @@ header button{background:transparent;border:1px solid #fff8}
 .narrow{max-width:520px;margin:0 auto}
 .muted{color:#5d6b7c}
 details{margin:6px 0}summary{cursor:pointer;font-weight:600}
+/* Searchable dropdown (search-select.tsx) */
+.ss{position:relative}
+.ss-button{display:block;width:100%;padding:8px 36px 8px 10px;border:1px solid #b9c3cf;border-radius:6px;color:inherit;font-weight:400;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23343a40' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='m2 5 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center/14px}
+.ss .ss-value{position:absolute;bottom:8px;left:50%;width:1px;height:1px;min-height:0;padding:0;border:0;opacity:0;pointer-events:none}
+.ss .ss-popup{position:fixed;z-index:60;display:flex;flex-direction:column;background:#fff;color:#1b2430;border:1px solid #b9c3cf;border-radius:6px;box-shadow:0 8px 22px #0003;font-size:15px;font-weight:400;outline:0}
+.ss .ss-popup>input{flex:none;width:calc(100% - 16px);min-height:0;margin:8px;padding:8px 10px;border:1px solid #b9c3cf;border-radius:5px;font-size:15px}
+.ss ul{list-style:none;margin:0;padding:0 0 6px;overflow-y:auto;overscroll-behavior:contain}
+.ss li{display:flex;justify-content:space-between;gap:10px;padding:9px 14px;cursor:pointer}
+.ss li small{color:#5d6b7c}
+.ss li[aria-selected=true]{font-weight:600;background:#eef2f8}
+.ss li.at{background:var(--accent);color:#fff}.ss li.at small{color:#fff}
+.ss .ss-popup p{margin:0;padding:6px 14px 14px;color:#5d6b7c}
+@media(pointer:coarse){.ss .ss-popup>input{font-size:16px}.ss li{padding-block:12px}}

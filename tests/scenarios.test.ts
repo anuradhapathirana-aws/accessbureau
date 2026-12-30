@@ -25,8 +25,8 @@ type User = Awaited<ReturnType<typeof auth.loadUser>> & {};
 const user = async (email: string) => (await auth.loadUser((await one("select id from branch_users where email=$1", [email])).id))!;
 let boss: User, london: User, bham: User, staff: User, londonId: number, bhamId: number;
 const day = new Date(Date.now() + 2 * 86400e3).toISOString().slice(0, 10);
-const submit = (o: object = {}) => R.submitRequest({
-  type: "BUY", currency: "EUR", amount: "500", branchId: londonId, date: day, time: "11:00",
+const submit = ({ currency = "EUR", amount = "500", shownRate, ...o }: any = {}) => R.submitRequest({
+  type: "BUY", lines: [{ currency, amount, shownRate }] as { currency: string; amount: string; shownRate?: string }[], branchId: londonId, date: day, time: "11:00",
   name: "Jane Doe", email: `c${Math.random().toString(36).slice(2)}@example.com`, phone: "07700 900123", ...o,
 });
 const status = async (id: number) => (await one("select status from customer_requests where id=$1", [id])).status;
@@ -69,7 +69,8 @@ test("3-5: arrive, verify, transact, complete, thank-you once", async () => {
   await R.markArrived(staff, id);
   await assert.rejects(T.startTransaction(staff, id, { amount: "500", fee: "0", method: "CASH", shownRate: await shownRate("BUY"), customerAgreed: false }), /Not possible/);
   await R.verifyCustomer(staff, id, "Passport", "1234", true);
-  // rate moves between request and visit
+  // the guarantee has ended and the rate moves between request and visit
+  await pool().query("update customer_requests set rate_expires_at=now() - interval '1 minute' where id=$1", [id]);
   await A.saveRate(boss, "EUR", "1.20", "2.5", "2.5");
   const rate = await shownRate("BUY");
   const start = { amount: "500", fee: "3", method: "CASH", shownRate: rate, customerAgreed: false };
@@ -231,4 +232,170 @@ test("website enquiry goes only to the branch, and is rate limited", async () =>
   await assert.rejects(sendEnquiry(e), /Too many/);
   const sent = await rows("select to_email from email_notifications where template_key='website_enquiry'");
   assert.deepEqual([sent.length, ...new Set(sent.map((m) => m.to_email))], [3, "liverpool@example.com"]);
+});
+
+const inHours = (n: number) => `now() + interval '${n} hours'`;
+const SET = { buyReady: "24", buyMax: "72", sell: "48", minOrder: "250" };
+const setMid = (mid: string) => A.saveRate(boss, "EUR", mid, "2.5", "2.5");
+
+test("a guaranteed rate survives a rate change, but only for the amount ordered", async () => {
+  await setMid("1.20");
+  const r = await submit();
+  const q = await one("select *, rate_expires_at between now() + interval '71 hours' and now() + interval '73 hours' ok from customer_requests where id=$1", [r.id]);
+  assert.ok(q.ok);
+  assert.equal(q.quoted_gbp, "427.35");      // 500 / (1.20 less 2.5%)
+  await setMid("1.10");
+  await R.accept(london, r.id);
+  await R.markArrived(staff, r.id);
+  await R.verifyCustomer(staff, r.id, "Passport", "2222", true);
+  const start = { fee: "0", method: "CASH", customerAgreed: false };
+  await assert.rejects(T.startTransaction(staff, r.id, { ...start, amount: "500", shownRate: await shownRate("BUY") }), /rate has just changed/);
+  await assert.rejects(T.startTransaction(staff, r.id, { ...start, amount: "600", shownRate: q.quoted_rate }), /covers up to/);
+  await T.startTransaction(staff, r.id, { ...start, amount: "500", shownRate: q.quoted_rate });
+  const t = await one("select * from exchange_transactions where request_id=$1", [r.id]);
+  assert.deepEqual([t.gbp_amount, t.margin_gbp], ["427.35", "-27.20"]);  // the business carries the rate move
+  await setMid("1.20");
+});
+
+test("orders: the server prices them, enforces the minimum and collection times, and a time is optional", async () => {
+  await assert.rejects(submit({ shownRate: "99" }), /rate has just changed/);
+  await assert.rejects(submit({ amount: "100" }), /minimum online order is £250/);
+  await assert.rejects(submit({ time: "03:00" }), /not open/);
+  await assert.rejects(submit({ time: "" }), /valid visit/);
+  const r = await submit({ date: "", time: "" });
+  await R.accept(london, r.id);
+  assert.match((await one("select body from email_notifications where request_id=$1 and template_key='request_accepted'", [r.id])).body, /No time chosen/);
+  await A.saveOrderSettings(boss, { ...SET, buyReady: "0", minOrder: "0" });
+  const free = await submit({ amount: "20" });
+  assert.equal((await one("select rate_expires_at x from customer_requests where id=$1", [free.id])).x, null);
+  await assert.rejects(A.saveOrderSettings(london, SET), /permission/);
+  await A.saveOrderSettings(boss, SET);
+});
+
+test("customer can follow an order until it is ready", async () => {
+  const r = await submit();
+  const at = async () => { const s = R.trackSteps((await R.findOrder(r.token))[0]); return s.steps[s.at]; };
+  assert.equal(await at(), "Received");
+  await assert.rejects(R.setPrep(london, r.id, "READY"), /Not possible/);
+  await R.accept(london, r.id);
+  assert.equal(await at(), "Confirmed");
+  await assert.rejects(R.setPrep(bham, r.id, "PREPARING"), /Not found/);
+  await R.setPrep(staff, r.id, "PREPARING");
+  assert.equal(await at(), "Being prepared");
+  await R.setPrep(staff, r.id, "READY");
+  await assert.rejects(R.setPrep(staff, r.id, "READY"), /already/);
+  assert.equal(await at(), "Ready to collect");
+  const mail = await one("select body from email_notifications where request_id=$1 and template_key='order_ready'", [r.id]);
+  assert.match(mail.body, /ready to collect/);
+  assert.match(mail.body, /guaranteed until/);
+  const received = await one("select body from email_notifications where request_id=$1 and template_key='request_received'", [r.id]);
+  assert.ok(received.body.includes(`/confirm/${r.token}`) && !/\{\{/.test(received.body));
+  const sell = await submit({ type: "SELL" });
+  await R.accept(london, sell.id);
+  await assert.rejects(R.setPrep(london, sell.id, "READY"), /no currency to prepare/);
+});
+
+test("ExchangeRates.dev: live rates first, daily as backup, bad or old data is not used", async () => {
+  const { syncRates } = await import("../src/lib/rates");
+  const { publicRates } = await import("../src/lib/public");
+  process.env.EXCHANGERATES_KEY = "test-key";
+  const seen: string[] = [];
+  const api = (daily: object, live: object | null, liveAge = 0) => (async (url: string, init: any) => {
+    seen.push(url); assert.equal(init.headers["X-API-Key"], "test-key");
+    if (url.includes("/live/") && !live) return new Response(JSON.stringify({ success: false, error: { code: "live_feed_unavailable" } }), { status: 503 });
+    return new Response(JSON.stringify({ success: true, data: { base: "GBP", as_of: new Date(Date.now() - liveAge).toISOString(), rates: url.includes("/live/") ? live : daily } }));
+  }) as unknown as typeof fetch;
+  const mid = async (c: string) => Number((await one("select mid_rate from exchange_rates where currency=$1", [c])).mid_rate);
+
+  await syncRates(api({ EUR: 1.15, JMD: 200 }, { EUR: 1.16 }));
+  assert.deepEqual([await mid("EUR"), await mid("JMD")], [1.16, 200]);
+  assert.ok(seen.every((u) => u.startsWith("https://api.exchangerates.dev/v1/rates/")));
+  await syncRates(api({ EUR: 1.15 }, null));
+  assert.equal(await mid("EUR"), 1.15);
+  await syncRates(api({ EUR: 1.14 }, { EUR: 1.3 }, 5 * 3600_000));
+  assert.equal(await mid("EUR"), 1.14);
+  await syncRates(api({ EUR: 11.4, JMD: 201 }, null));                 // a misplaced decimal point
+  assert.deepEqual([await mid("EUR"), await mid("JMD")], [1.14, 201]);
+  assert.match((await one("select detail from rate_sync_log order by id desc limit 1")).detail, /EUR/);
+
+  await pool().query(`update exchange_rates set updated_at=${inHours(-25)} where currency='EUR'`);
+  await assert.rejects(submit(), /paused/);
+  assert.ok(!(await publicRates()).some((r) => r.code === "EUR"));
+  await setMid("1.20");                                                // typing it in by hand puts it back on sale
+  await submit();
+});
+
+test("setup can be run again on a live database without changing it", async () => {
+  await A.saveOrderSettings(boss, { ...SET, sell: "12" });
+  await setupDatabase({});
+  assert.deepEqual(await rows("select name from schema_migrations order by name"), [{ name: "001_rates_and_ordering.sql" }, { name: "002_multi_currency_orders.sql" }, { name: "003_branch_map_position.sql" }]);
+  assert.equal((await one("select value from settings where key='sell_lock_hours'")).value, "12");
+  await A.saveOrderSettings(boss, SET);
+});
+
+test("opening hours and calculator", async () => {
+  const { parseHours, slotsFor } = await import("../src/lib/hours");
+  const { gbpFor, foreignFor } = await import("../src/lib/pricing");
+  const h = parseHours("Mon - Fri: 08:00 - 19:00 | Saturday: 09:15 - 17:00 | Sunday: closed")!;
+  assert.deepEqual(slotsFor(h, "2027-01-03"), []);                      // Sunday
+  assert.equal(slotsFor(h, "2027-01-02")[0], "09:30");
+  assert.equal(slotsFor(h, "2027-01-04").at(-1), "18:30");
+  assert.equal(parseHours("Open most days"), null);
+  assert.deepEqual([gbpFor("500", "1.17"), foreignFor("100", "1.17"), gbpFor("abc", "1.17"), gbpFor("0", "1.17")], ["427.35", "117.00", "", ""]);
+});
+
+const line = (currency: string, amount: string) => ({ currency, amount });
+
+test("an order can hold up to four currencies, each served on its own", async () => {
+  const lines = [line("EUR", "200"), line("USD", "300")];           // each is under the minimum, together they are over
+  const r = await submit({ lines });
+  const all = await R.findOrder(r.token);
+  assert.deepEqual(all.map((x) => [x.reference, x.currency]), [[r.reference, "EUR"], [`${r.reference}-2`, "USD"]]);
+  const mails = await rows("select body from email_notifications e join customer_requests q on q.id=e.request_id where q.lead_id=$1", [r.id]);
+  assert.equal(mails.length, 1);
+  assert.match(mails[0].body, /200\.00 EUR \+ 300\.00 USD/);
+  const sum = all.reduce((s, x) => s + Math.round(Number(x.quoted_gbp) * 100), 0) / 100;
+  assert.ok(mails[0].body.includes(`£${sum.toFixed(2)}`));
+  assert.equal((await R.findOrder(all[1].confirm_token)).length, 2);  // either link opens the whole order
+  await R.accept(london, all[0].id);
+  assert.equal(await status(all[1].id), "NEW");                       // the branch can accept one and refuse the other
+  await R.accept(london, all[1].id);
+  await R.confirmByToken(r.token);
+  assert.deepEqual([await status(all[0].id), await status(all[1].id)], ["CUSTOMER_CONFIRMED", "CUSTOMER_CONFIRMED"]);
+  await assert.rejects(R.getRequest(bham, all[1].id), /Not found/);
+
+  await assert.rejects(submit({ lines: [line("EUR", "300"), line("EUR", "300")] }), /only be added once/);
+  await assert.rejects(submit({ lines: ["EUR", "USD", "AUD", "CAD", "BRL"].map((c) => line(c, "300")) }), /up to 4/);
+  await assert.rejects(submit({ lines: [] }), /Add a currency/);
+  await A.saveRate(boss, "USD", "1.3", "2.5", "2.5", false);
+  await assert.rejects(submit({ lines: [line("USD", "900")] }), /not available online/);
+  await A.saveRate(boss, "USD", "1.3", "2.5", "2.5", true);
+});
+
+test("guarantee: Buy runs from when the order is ready, Sell from ordering", async () => {
+  const left = async (id: number) => Number((await one("select round(extract(epoch from rate_expires_at - now())/3600) h from customer_requests where id=$1", [id])).h);
+  const buy = await submit(), sell = await submit({ type: "SELL" });
+  assert.deepEqual([await left(buy.id), await left(sell.id)], [72, 48]);
+  await R.accept(london, buy.id);
+  await R.setPrep(london, buy.id, "READY");
+  assert.equal(await left(buy.id), 24);
+  const late = await submit();                                        // ready just before the longest hold ends
+  await R.accept(london, late.id);
+  await pool().query("update customer_requests set rate_expires_at=now() + interval '2 hours' where id=$1", [late.id]);
+  await R.setPrep(london, late.id, "READY");
+  assert.equal(await left(late.id), 2);
+});
+
+test("a branch's map position is saved as a pair, by Head Office only", async () => {
+  const b = await one("select * from branches where id=$1", [londonId]);
+  const save = (latitude: string, longitude: string, by = boss) => A.saveBranch(by, londonId,
+    { code: b.code, name: b.name, address: b.address, phone: b.phone, email: b.email, hours: b.opening_hours, active: true, managerId: b.manager_id, latitude, longitude });
+  await assert.rejects(save("51.5", ""), /both latitude and longitude/);
+  await assert.rejects(save("91", "0"), /map position/);
+  await assert.rejects(save("51.5", "west"), /map position/);
+  await assert.rejects(save("51.5", "-0.1", london), /permission|Head Office/i);
+  await save("51.5", "-0.1");
+  assert.deepEqual(await one("select latitude, longitude from branches where id=$1", [londonId]), { latitude: "51.500000", longitude: "-0.100000" });
+  await save("", "");
+  assert.equal((await one("select latitude from branches where id=$1", [londonId])).latitude, null);
 });

@@ -26,9 +26,13 @@ Selected branch: {{branch}}
 Preferred visit: {{visit}}
 Status: {{status}}
 
+Rate: {{rate}}
+Total: {{total}}
+Track your order: {{link}}
+
 Next steps: our branch team will review your request and email you.
 
-Please note: submitting a request does NOT mean the transaction is confirmed or completed. The exchange rate is confirmed at the branch.
+Please note: submitting a request does NOT mean the transaction is confirmed or completed. {{rate_note}}
 
 Kind regards,
 Access Bureau Team`,
@@ -50,6 +54,27 @@ Confirmed visit: {{visit}}
 When you visit, please bring this reference and valid photo identification.
 
 Please confirm your visit: {{link}}
+
+Kind regards,
+Access Bureau Team`,
+  },
+  order_ready: {
+    subject: "Your currency is ready to collect: {{reference}}",
+    body: `Dear {{name}},
+
+Your {{amount}} is ready to collect.
+
+Branch: {{branch}}
+Address: {{address}}
+Telephone: {{phone}}
+Visit: {{visit}}
+Total to pay: {{total}}
+
+Please bring your reference, valid photo identification and your payment.
+
+{{rate_note}}
+
+Track your order: {{link}}
 
 Kind regards,
 Access Bureau Team`,

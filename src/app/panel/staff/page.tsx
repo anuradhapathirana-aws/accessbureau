@@ -2,6 +2,7 @@ import { requireUser, type Search } from "../../../lib/web";
 import { rows } from "../../../lib/db";
 import { listUsers, manageableRoles } from "../../../lib/admin";
 import { userAction, hoPermissionsAction } from "../../actions";
+import { SearchSelect } from "../../search-select";
 import { Messages } from "../../ui";
 
 const HO_OPTIONS = ["request.route", "request.manage", "request.process", "reports.view", "branches.manage", "users.manage", "rates.manage", "emails.manage", "audit.view"];
@@ -30,8 +31,8 @@ export default async function Staff({ searchParams }: { searchParams: Search }) 
       <input type="hidden" name="op" value="create" />
       <div className="row"><label>Name<input name="name" required /></label><label>Email<input type="email" name="email" required /></label></div>
       <div className="row"><label>Password<input type="password" name="password" minLength={10} required autoComplete="new-password" /></label>
-        <label>Role<select name="role" defaultValue="BRANCH_STAFF">{allowed.map((k) => <option key={k} value={k}>{roleName(k)}</option>)}</select></label>
-        {!u.branch_id && <label>Branch (branch roles only)<select name="branchId">{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}</div>
+        <SearchSelect label="Role" name="role" defaultValue="BRANCH_STAFF" options={allowed.map((k) => ({ value: k, label: roleName(k) ?? k }))} />
+        {!u.branch_id && <SearchSelect label="Branch (branch roles only)" name="branchId" options={branches.map((b) => ({ value: String(b.id), label: b.name }))} />}</div>
       <button>Create account</button>
     </form></div>
     {ho && <div className="card"><h2>What Head Office Administrators can do</h2><form action={hoPermissionsAction}>

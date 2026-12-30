@@ -1,8 +1,10 @@
 import { one, rows, tx, pool } from "./db";
 import { fail, notFound } from "./errors";
+import { parseHours } from "./hours";
+import { SETTING_KEYS, type OrderSettings } from "./settings";
 import { User, require_, isHeadOffice, hashPassword, logActivity } from "./auth";
 
-export interface BranchInput { code: string; name: string; address: string; phone: string; email: string; hours: string; active: boolean; managerId: number | null }
+export interface BranchInput { code: string; name: string; address: string; phone: string; email: string; hours: string; latitude?: string; longitude?: string; active: boolean; managerId: number | null }
 
 export function saveBranch(user: User, id: number | null, b: BranchInput) {
   return tx(async (c) => {
@@ -12,10 +14,14 @@ export function saveBranch(user: User, id: number | null, b: BranchInput) {
     if (await one("select 1 from branches where code=$1 and id is distinct from $2", [b.code.trim(), id], c)) fail("That branch ID is already used");
     if (b.managerId && !(await one("select 1 from branch_users where id=$1 and branch_id=$2 and role='BRANCH_MANAGER' and active", [b.managerId, id], c)))
       fail("The manager must be an active Branch Manager of this branch");
-    const p = [b.code.trim(), b.name.trim(), b.address.trim(), b.phone.trim(), b.email.trim(), b.hours, b.active, b.managerId];
+    if (b.hours.trim() && !parseHours(b.hours)) fail("Write opening hours like: Mon - Fri: 08:00 - 19:00 | Saturday: 09:30 - 17:00 | Sunday: closed");
+    const at = [b.latitude, b.longitude].map((x) => x?.trim() || null);
+    if ((at[0] === null) !== (at[1] === null)) fail("Fill in both latitude and longitude, or leave both empty");
+    if (at.some((x, i) => x !== null && (!/^-?\d{1,3}(\.\d{1,15})?$/.test(x) || Math.abs(Number(x)) > [90, 180][i]))) fail("Write the map position like: 51.523350 and -0.077440");
+    const p = [b.code.trim(), b.name.trim(), b.address.trim(), b.phone.trim(), b.email.trim(), b.hours, b.active, b.managerId, ...at];
     const row = id
-      ? await one("update branches set code=$1,name=$2,address=$3,phone=$4,email=$5,opening_hours=$6,active=$7,manager_id=$8 where id=$9 returning id", [...p, id], c)
-      : await one("insert into branches(code,name,address,phone,email,opening_hours,active,manager_id) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id", p, c);
+      ? await one("update branches set code=$1,name=$2,address=$3,phone=$4,email=$5,opening_hours=$6,active=$7,manager_id=$8,latitude=$9,longitude=$10 where id=$11 returning id", [...p, id], c)
+      : await one("insert into branches(code,name,address,phone,email,opening_hours,active,manager_id,latitude,longitude) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id", p, c);
     if (!row) notFound();
     await logActivity(user, id ? "branch.update" : "branch.create", { branchId: row.id, ...b }, c, row.id);
     return row.id as number;
@@ -73,7 +79,20 @@ export async function setUserActive(user: User, id: number, active: boolean) {
   await logActivity(user, "user.set_active", { userId: id, active }, pool(), t.branch_id);
 }
 
-export async function saveRate(user: User, currency: string, mid: string, buyPct: string, sellPct: string) {
+export async function saveOrderSettings(user: User, v: Record<keyof OrderSettings, string>) {
+  require_(user, "rates.manage");
+  for (const k of ["buyReady", "buyMax", "sell"] as const)
+    if (!/^\d{1,3}$/.test(v[k]) || Number(v[k]) > 168) fail("Enter rate guarantees between 0 and 168 hours");
+  if (Number(v.buyMax) < Number(v.buyReady)) fail("The longest Buy guarantee cannot be shorter than the time after an order is ready");
+  if (!/^\d{1,5}(\.\d{1,2})?$/.test(v.minOrder)) fail("Enter a valid minimum order");
+  await tx(async (c) => {
+    for (const [k, key] of Object.entries(SETTING_KEYS))
+      await c.query("insert into settings values ($1,$2) on conflict (key) do update set value=$2", [key, v[k as keyof OrderSettings]]);
+    await logActivity(user, "order.settings", v, c);
+  });
+}
+
+export async function saveRate(user: User, currency: string, mid: string, buyPct: string, sellPct: string, visible?: boolean) {
   require_(user, "rates.manage");
   if (!(Number(mid) > 0) || !(Number(buyPct) >= 0 && Number(buyPct) < 50) || !(Number(sellPct) >= 0 && Number(sellPct) < 50))
     fail("Enter a positive rate and margins between 0 and 50");
@@ -82,5 +101,6 @@ export async function saveRate(user: User, currency: string, mid: string, buyPct
      on conflict (currency) do update set mid_rate=$2,buy_margin_pct=$3,sell_margin_pct=$4,
        source=case when exchange_rates.mid_rate=$2 then exchange_rates.source else 'Manual' end, updated_at=now()`,
     [currency, mid, buyPct, sellPct]);
-  await logActivity(user, "rate.update", { currency, mid, buyPct, sellPct });
+  if (visible !== undefined) await pool().query("update currencies set web_visible=$2 where code=$1", [currency, visible]);
+  await logActivity(user, "rate.update", { currency, mid, buyPct, sellPct, visible });
 }
