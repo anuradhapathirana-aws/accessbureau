@@ -6,7 +6,7 @@ import { StoreDetails, storeColumns, type Store } from "../store-card";
 import { StorePhoto } from "../store-photo";
 import { Messages } from "../ui";
 
-export const metadata = { title: "Contact Us | Access Bureau" };
+export const metadata = { title: "Contact Us | Access Bureau", description: "Call or message your nearest Access Bureau currency exchange branch in London." };
 
 export default async function Contact({ searchParams }: { searchParams: Search }) {
   const q = await searchParams;

@@ -140,3 +140,12 @@
 .site .enquiry{max-width:620px}
 @media(max-width:560px){.site .ratepage table.rates{font-size:13px}.site .ratepage table.rates td,.site .ratepage table.rates th{padding:8px 3px}.site .ratepage .fi.round{width:24px;height:24px}.site .ratepage td:first-child>span+span{margin-left:6px}.site .ratepage td .b{display:block;margin:3px 0;padding:4px 8px;text-align:center}}
 .site .branchhead .htabs span{font-size:20px;font-weight:700;border-bottom:4px solid var(--yellow)}.site .branchhead .htabs+h1{margin-top:8px}
+.site .top .burger{display:none}
+@media(max-width:860px){
+.site .top{padding:0}
+.site .top .wrap{flex-wrap:nowrap;min-height:68px;position:relative;width:100%}
+.site .top .wrap>a{min-width:0}
+.site .top .burger{display:block;flex:none;border:0;font-size:26px;line-height:1;width:44px;height:44px;padding:0;color:#fff}
+.site .top nav{display:none;position:absolute;z-index:20;top:100%;left:0;right:0;background:var(--ink);flex-direction:column;gap:0;box-shadow:0 8px 14px #0004}
+.site .top nav.open{display:flex}
+.site .top nav a{padding:14px 16px;border-top:1px solid #fff3}}

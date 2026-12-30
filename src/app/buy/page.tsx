@@ -5,7 +5,7 @@ import { BuyHero } from "../hero";
 import { Reviews } from "../reviews";
 
 /* eslint-disable @next/next/no-img-element */
-export const metadata = { title: "Buy Currency | Access Bureau" };
+export const metadata = { title: "Buy Currency | Access Bureau", description: "Order travel money online at our best rates and pay when you collect from our London branches. 0% commission." };
 
 export default async function Buy() {
   return (

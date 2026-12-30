@@ -4,6 +4,8 @@ import { Messages } from "../ui";
 import type { Search } from "../../lib/web";
 import { SiteFrame } from "../chrome";
 
+export const metadata = { title: "Request Currency | Access Bureau", description: "Request travel money online and choose a branch and time to visit." };
+
 export default async function RequestPage({ searchParams }: { searchParams: Search }) {
   const q = await searchParams;
   const branches = await rows("select id,name,opening_hours from branches where active order by code");

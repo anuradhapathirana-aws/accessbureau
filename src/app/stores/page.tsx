@@ -7,7 +7,7 @@ import { Reviews } from "../reviews";
 import { StoreDetails, storeColumns, type Store } from "../store-card";
 import { StorePhoto } from "../store-photo";
 
-export const metadata = { title: "Our Stores | Access Bureau" };
+export const metadata = { title: "Our Stores | Access Bureau", description: "Addresses, telephone numbers and opening times for the Access Bureau currency exchange branches in London." };
 
 export default async function Stores() {
   const branches = await rows<Store>(`select ${storeColumns} from branches where active order by code`);

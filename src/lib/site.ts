@@ -12,6 +12,8 @@ export const SITE = {
     { branch: "Victoria Street", placeId: "ChIJ_6n5ByEFdkgRwcFUPdpaAT8" },
   ],
 };
+/** Public address of the site, used in the sitemap and page metadata. */
+export const siteUrl = () => process.env.APP_URL || "http://localhost:3000";
 export const FLAG: Record<string, string> = { EUR: "eu", XCD: "ag", XOF: "sn" };
 export const flagClass = (code: string) => `fi fis fi-${FLAG[code] ?? code.slice(0, 2).toLowerCase()}`;
 export const writeReviewUrl = (placeId: string) => `https://search.google.com/local/writereview?placeid=${placeId}`;

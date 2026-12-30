@@ -5,7 +5,7 @@ import { RateTable } from "../rate-table";
 import { Reviews } from "../reviews";
 import { when } from "../ui";
 
-export const metadata = { title: "Exchange Rates | Access Bureau" };
+export const metadata = { title: "Exchange Rates | Access Bureau", description: "Today's online exchange rates for buying and selling travel money with Access Bureau." };
 
 export default async function Rates() {
   const rates = await publicRates();

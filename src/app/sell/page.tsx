@@ -6,7 +6,7 @@ import { SellHero } from "../hero";
 import { Reviews } from "../reviews";
 
 /* eslint-disable @next/next/no-img-element */
-export const metadata = { title: "Sell Currency | Access Bureau" };
+export const metadata = { title: "Sell Currency | Access Bureau", description: "Sell your leftover travel money online or in branch in London. Over 40 currencies bought at 0% commission." };
 
 export default async function Sell() {
   // Opening times come from the branch settings, so they are only ever edited in one place.

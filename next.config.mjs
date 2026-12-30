@@ -1,2 +1,29 @@
+// Page addresses on the previous accessbureau.co.uk site (from its sitemap), so search rankings and bookmarks carry over.
+const moved = {
+  "/exchange-rates": "/rates",
+  "/buy-currency": "/buy",
+  "/sell-currency": "/sell",
+  "/our-stores": "/stores",
+  "/find-branches": "/stores",
+  "/order-travel-currency": "/request?type=BUY",
+  "/sell-travel-currency": "/request?type=SELL",
+};
+// Local landing pages with no equivalent here yet. Temporary, so search engines keep the old address until that is decided.
+const landing = ["victoria", "liverpool-street", "bishop-gate", "westminster", "london"];
+
 /** @type {import('next').NextConfig} */
-export default { poweredByHeader: false, serverExternalPackages: ["pg", "nodemailer"] };
+export default {
+  poweredByHeader: false,
+  serverExternalPackages: ["pg", "nodemailer"],
+  async redirects() {
+    return [
+      ...Object.entries(moved).map(([source, destination]) => ({ source, destination, permanent: true })),
+      ...landing.map((x) => ({ source: `/currency-exchange-${x}`, destination: "/stores", permanent: false })),
+    ];
+  },
+  // Keep staff pages and customers' private confirmation links out of search results.
+  async headers() {
+    return ["/panel/:path*", "/confirm/:path*", "/branch/login", "/head-office/login"].map((source) =>
+      ({ source, headers: [{ key: "X-Robots-Tag", value: "noindex" }] }));
+  },
+};

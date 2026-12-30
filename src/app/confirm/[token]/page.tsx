@@ -1,13 +1,15 @@
 import { findByToken, fmtVisit, STATUS_LABEL } from "../../../lib/requests";
 import { confirmAction } from "../../actions";
+import { SiteFrame } from "../../chrome";
 import { Messages } from "../../ui";
 import type { Search } from "../../../lib/web";
+
+export const metadata = { title: "Your Visit | Access Bureau" };
 
 export default async function Confirm({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Search }) {
   const { token } = await params;
   const r = await findByToken(token);
-  return (<>
-    <header><a className="brand" href="/">Access Bureau</a></header>
+  return (<SiteFrame>
     <main className="narrow"><div className="card">
       <Messages q={await searchParams} />
       {!r ? <p>This link is not valid.</p> : (<>
@@ -17,5 +19,5 @@ export default async function Confirm({ params, searchParams }: { params: Promis
           <form action={confirmAction}><input type="hidden" name="token" value={token} /><button className="big">Confirm my visit</button></form>}
       </>)}
     </div></main>
-  </>);
+  </SiteFrame>);
 }
