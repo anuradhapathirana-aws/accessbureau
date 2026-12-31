@@ -14,6 +14,7 @@ const landing = ["victoria", "liverpool-street", "bishop-gate", "westminster", "
 /** @type {import('next').NextConfig} */
 export default {
   poweredByHeader: false,
+  devIndicators: { position: "bottom-right" }, // the staff menu has Sign out at the bottom left
   serverExternalPackages: ["pg", "nodemailer"],
   async redirects() {
     return [

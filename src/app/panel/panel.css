@@ -1,0 +1,32 @@
+/* Staff panel: menu on the left, folded into a top bar on phones and tablets (menu.tsx) */
+.staff{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+.staff>main{width:100%;padding:12px 28px 32px}
+.side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:var(--navy);color:#fff;font-family:"Montserrat",system-ui,sans-serif;border-right:4px solid #ffea35}
+.side a{color:#fff;text-decoration:none}
+.side .bar{padding:22px 18px 14px}
+.side .bar img{display:block;width:100%;height:auto}
+.side .burger{display:none}
+.side .fold{flex:1;display:flex;flex-direction:column;min-height:0}
+.side .place{margin:0 18px 14px;padding:7px 12px;background:#ffffff1f;font-weight:600;font-size:14px}
+.side nav{flex:1;overflow-y:auto}
+.side nav h2{margin:18px 18px 6px;font-size:13px;font-weight:600;color:#c6c9e4}
+.side nav a{display:flex;align-items:center;gap:12px;min-height:46px;padding:0 18px 0 14px;border-left:4px solid transparent;font-weight:500}
+.side nav a:hover{background:#ffffff14}
+.side nav a[aria-current]{background:var(--accent);border-color:#ffea35;color:#ffea35;font-weight:700}
+.side nav svg{flex:none}
+.side nav b{margin-left:auto;min-width:24px;padding:1px 7px;border-radius:12px;background:#ffea35;color:var(--navy);font-size:13px;text-align:center}
+.side .me{padding:14px 18px 18px;border-top:1px solid #ffffff33}
+.side .me p{margin:0 0 10px;overflow-wrap:anywhere;line-height:1.35}
+.side .me small{display:block;color:#c6c9e4;font-size:13px}
+.side .me button{width:100%;min-height:44px;background:transparent;border:1px solid #ffffff80}
+.side .me button:hover{background:#ffffff1f}
+.side :is(a,button):focus-visible{outline:3px solid #ffea35;outline-offset:-3px}
+@media(max-width:900px){
+.staff{display:block}.staff>main{padding:8px 16px 28px}
+.side{height:auto;max-height:100vh;border-right:0;border-bottom:4px solid #ffea35;z-index:20}
+.side .bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 8px 8px 16px}
+.side .bar img{width:210px}
+.side .burger{display:block;position:relative;width:48px;height:48px;padding:0;background:none;font-size:24px}
+.side .burger i{position:absolute;top:9px;right:8px;width:11px;height:11px;border-radius:50%;background:#ffea35}
+.side .fold{display:none}.side.open .fold{display:flex}
+}
