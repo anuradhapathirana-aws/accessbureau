@@ -35,3 +35,29 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run typecheck
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-qa
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - name: Deploy to QA server
+        env:
+          SSH_HOST: ${{ secrets.QA_SSH_HOST }}
+          SSH_USER: ${{ secrets.QA_SSH_USER }}
+          SSH_KEY: ${{ secrets.QA_SSH_KEY }}
+          SSH_HOST_KEY: ${{ secrets.QA_SSH_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s %s\n' "$SSH_HOST" "$SSH_HOST_KEY" > ~/.ssh/known_hosts
+          git archive --format=tar.gz "$GITHUB_SHA" | ssh -i ~/.ssh/deploy_key \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "$SSH_USER@$SSH_HOST" "$GITHUB_SHA"
