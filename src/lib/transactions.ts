@@ -34,7 +34,7 @@ export function startTransaction(user: User, id: number, i: StartInput) {
     if (!METHODS.includes(i.method)) fail("Choose a payment method");
     const cur = await rateFor(r, c);
     if (cur.locked && !i.overrideRate && new Decimal(amount).gt(r.amount))
-      fail(`The guaranteed rate covers up to ${r.amount} ${r.currency}. Use a new request for the extra currency`);
+      fail(`The guaranteed rate covers up to ${r.amount} ${r.currency}. Use a new order for the extra currency`);
     if (!new Decimal(i.shownRate || 0).eq(cur.rate)) fail("The rate has just changed. Check the new rate and submit again");
     let rate = cur.rate;
     if (i.overrideRate) {

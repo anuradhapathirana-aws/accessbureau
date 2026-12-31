@@ -22,9 +22,11 @@ export default {
       ...landing.map((x) => ({ source: `/currency-exchange-${x}`, destination: "/stores", permanent: false })),
     ];
   },
-  // Keep staff pages and customers' private confirmation links out of search results.
+  // Keep staff pages and customers' private confirmation links out of search results, and out of frames on other
+  // websites, where staff or customers could be tricked into pressing a button they cannot see.
   async headers() {
     return ["/panel/:path*", "/confirm/:path*", "/branch/login", "/head-office/login"].map((source) =>
-      ({ source, headers: [{ key: "X-Robots-Tag", value: "noindex" }] }));
+      ({ source, headers: [{ key: "X-Robots-Tag", value: "noindex" },
+        { key: "X-Frame-Options", value: "DENY" }, { key: "Content-Security-Policy", value: "frame-ancestors 'none'" }] }));
   },
 };

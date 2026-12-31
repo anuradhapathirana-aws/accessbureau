@@ -12,7 +12,7 @@ import { hoursText } from "./pricing";
 import { hit } from "./limits";
 
 export const STATUS_LABEL: Record<string, string> = {
-  NEW: "New Request", PENDING_REVIEW: "Pending Review", ACCEPTED: "Accepted", REJECTED: "Rejected",
+  NEW: "New Order", PENDING_REVIEW: "Pending Review", ACCEPTED: "Accepted", REJECTED: "Rejected",
   AWAITING_CONFIRMATION: "Awaiting Confirmation", RESCHEDULED: "Rescheduled", CUSTOMER_CONFIRMED: "Customer Confirmed",
   CUSTOMER_ARRIVED: "Customer Arrived", VERIFICATION: "Verification in Progress", PROCESSING: "Processing",
   AWAITING_PAYMENT: "Awaiting Payment", AWAITING_HANDOVER: "Awaiting Currency Handover", COMPLETED: "Completed",
@@ -20,6 +20,7 @@ export const STATUS_LABEL: Record<string, string> = {
 };
 export const UNREVIEWED = ["NEW", "PENDING_REVIEW", "AWAITING_CONFIRMATION", "RESCHEDULED"];
 export const BOOKED = ["ACCEPTED", "CUSTOMER_CONFIRMED", "RESCHEDULED"];
+export const SERVING = ["CUSTOMER_ARRIVED", "VERIFICATION", "PROCESSING", "AWAITING_PAYMENT", "AWAITING_HANDOVER"];
 export const CLOSED = ["REJECTED", "COMPLETED", "CANCELLED", "NO_SHOW"];
 
 const appUrl = () => process.env.APP_URL || "http://localhost:3000";
@@ -47,11 +48,25 @@ export async function getRequest(user: User, id: number, db: Db = pool(), lock =
   return r ?? notFound();
 }
 
-export async function listRequests(user: User, f: { q?: string; status?: string; unassigned?: boolean } = {}) {
+/** The tabs on the Orders page. Fixed SQL, never built from input. The first is the default. */
+const VIEWS = {
+  open: "r.status not in ('REJECTED','COMPLETED','CANCELLED','NO_SHOW')",
+  review: "r.accepted_at is null and r.status in ('NEW','PENDING_REVIEW','AWAITING_CONFIRMATION','RESCHEDULED')",
+  booked: "r.accepted_at is not null and r.status in ('ACCEPTED','CUSTOMER_CONFIRMED','RESCHEDULED')",
+  serving: "r.status in ('CUSTOMER_ARRIVED','VERIFICATION','PROCESSING','AWAITING_PAYMENT','AWAITING_HANDOVER')",
+  closed: "r.status in ('REJECTED','COMPLETED','CANCELLED','NO_SHOW')",
+  all: "true",
+};
+export type OrderView = keyof typeof VIEWS;
+export const isView = (v?: string): v is OrderView => !!v && Object.hasOwn(VIEWS, v);
+export const LIST_LIMIT = 200;
+
+export async function listRequests(user: User, f: { q?: string; status?: string; unassigned?: boolean; view?: OrderView } = {}) {
   require_(user, "request.view");
   return rows(
-    `select r.id, r.reference, r.type, r.currency, r.amount, r.status, r.priority, r.created_at,
-       c.name customer_name, b.name branch_name, a.visit_at
+    `select r.id, r.reference, r.type, r.currency, r.amount, r.quoted_gbp, r.status, r.prep, r.priority, r.created_at,
+       c.name customer_name, c.phone customer_phone, b.name branch_name, a.visit_at,
+       (select count(*)::int from customer_requests x where x.lead_id=r.lead_id and ($1::int is null or x.branch_id=$1)) lines
      from customer_requests r join customers c on c.id=r.customer_id
      left join branches b on b.id=r.branch_id
      left join customer_appointments a on a.request_id=r.id and a.current
@@ -59,8 +74,14 @@ export async function listRequests(user: User, f: { q?: string; status?: string;
        and ($2::text is null or r.reference ilike '%'||$2||'%' or c.name ilike '%'||$2||'%' or c.phone like '%'||$2||'%')
        and ($3::text is null or r.status=$3)
        and (not $4 or r.branch_id is null)
-     order by case r.priority when 'URGENT' then 0 when 'HIGH' then 1 else 2 end, r.created_at desc limit 200`,
+       and ${VIEWS[f.view ?? "all"]}
+     order by case r.priority when 'URGENT' then 0 when 'HIGH' then 1 else 2 end, r.created_at desc limit ${LIST_LIMIT}`,
     [user.branch_id, f.q?.trim() || null, f.status || null, !!f.unassigned]);
+}
+export async function countRequests(user: User): Promise<Record<OrderView, number>> {
+  require_(user, "request.view");
+  return (await one(`select ${Object.entries(VIEWS).map(([k, sql]) => `count(*) filter (where ${sql})::int "${k}"`).join(", ")}
+    from customer_requests r where ($1::int is null or r.branch_id=$1)`, [user.branch_id]))!;
 }
 
 export async function notify(db: Db, requestId: number | null, branchId: number | null, title: string) {
@@ -86,7 +107,7 @@ export function rateNote(r: any): string {
 export function trackSteps(r: any): { steps: string[]; at: number } {
   const steps = r.type === "BUY" ? ["Received", "Confirmed", "Being prepared", "Ready to collect", "Completed"] : ["Received", "Confirmed", "Completed"];
   if (r.status === "COMPLETED") return { steps, at: steps.length - 1 };
-  const serving = ["CUSTOMER_ARRIVED", "VERIFICATION", "PROCESSING", "AWAITING_PAYMENT", "AWAITING_HANDOVER"].includes(r.status);
+  const serving = SERVING.includes(r.status);
   if (r.type === "BUY" && (serving || r.prep === "READY")) return { steps, at: 3 };
   if (r.type === "BUY" && r.prep === "PREPARING") return { steps, at: 2 };
   return { steps, at: r.accepted_at ? 1 : 0 };
@@ -122,9 +143,9 @@ export function act<T>(
     const r = await getRequest(user, id, c, true);
     require_(user, perm);
     if (user.role === "BRANCH_STAFF" && r.assigned_staff_id && r.assigned_staff_id !== user.id)
-      fail("This request is assigned to another member of staff");
-    if (!r.branch_id) fail("Assign this request to a branch first");
-    if (!from.includes(r.status)) fail(`Not possible while the request is "${STATUS_LABEL[r.status]}"`);
+      fail("This order is assigned to another member of staff");
+    if (!r.branch_id) fail("Assign this order to a branch first");
+    if (!from.includes(r.status)) fail(`Not possible while the order is "${STATUS_LABEL[r.status]}"`);
     return fn(c, r);
   });
 }
@@ -179,7 +200,7 @@ export async function submitRequest(s: Submission): Promise<{ id: number; refere
     const recent = await one(
       `select count(distinct r.lead_id)::int n from customer_requests r join customers c on c.id=r.customer_id
        where c.email=$1 and r.created_at > now() - interval '1 hour'`, [email], c);
-    if (recent.n >= 5) fail("Too many requests from this email address. Please call the branch");
+    if (recent.n >= 5) fail("Too many orders from this email address. Please call the branch");
     const branch = s.branchId ? (await one("select opening_hours from branches where id=$1 and active", [s.branchId], c)) ?? fail("That branch is not available") : null;
     const hours = branch && parseHours(branch.opening_hours);
     if (visit && hours && !slotsFor(hours, visit.slice(0, 10)).includes(visit.slice(11, 16)))
@@ -215,7 +236,7 @@ export async function submitRequest(s: Submission): Promise<{ id: number; refere
         "insert into request_status_history(request_id,new_status,branch_id,comment) values ($1,'NEW',$2,'Submitted online')", [id, s.branchId]);
       if (s.branchId) await c.query("insert into branch_request_assignments(request_id,to_branch_id,reason) values ($1,$2,'Customer choice')", [id, s.branchId]);
     }
-    await notify(c, lead, s.branchId, `${s.branchId ? `New request ${stem} from ${name}` : `New unassigned request ${stem}`}${lines.length > 1 ? ` (${lines.length} currencies)` : ""}`);
+    await notify(c, lead, s.branchId, `${s.branchId ? `New order ${stem} from ${name}` : `New unassigned order ${stem}`}${lines.length > 1 ? ` (${lines.length} currencies)` : ""}`);
     const r = (await rows(`${TRACK} where r.id=$1`, [lead], c))[0];
     await queueEmail(c, "request_received", lead, email, mailVars(r, {
       currency: lines.map((l) => l.currency).join(", "),
@@ -228,12 +249,12 @@ export async function submitRequest(s: Submission): Promise<{ id: number; refere
 
 export function accept(user: User, id: number) {
   return act(user, id, "request.manage", UNREVIEWED, async (c, r) => {
-    if (r.accepted_at) fail("This request has already been accepted");
+    if (r.accepted_at) fail("This order has already been accepted");
     if (r.visit_at) await assertFuture(c, r.visit_at).catch(() => { throw new AppError("The visit time has passed. Reschedule first"); });
     await c.query("update customer_requests set accepted_by=$2, accepted_at=now() where id=$1", [id, user.id]);
     await setStatus(c, r, user, "ACCEPTED");
     await queueEmail(c, "request_accepted", id, r.customer_email, mailVars(r));
-    await notify(c, id, r.branch_id, `Request ${r.reference} accepted`);
+    await notify(c, id, r.branch_id, `Order ${r.reference} accepted`);
   });
 }
 
@@ -243,7 +264,7 @@ export function reject(user: User, id: number, reason: string) {
     if (!reason.trim()) fail("Give a reason");
     await setStatus(c, r, user, "REJECTED", reason);
     await queueEmail(c, "request_rejected", id, r.customer_email, mailVars(r, { message: reason }));
-    await notify(c, id, r.branch_id, `Request ${r.reference} rejected`);
+    await notify(c, id, r.branch_id, `Order ${r.reference} rejected`);
   });
 }
 
@@ -283,7 +304,7 @@ async function markConfirmed(c: pg.PoolClient, r: any, user: User | null) {
 }
 export function confirmByStaff(user: User, id: number) {
   return act(user, id, "request.manage", ["ACCEPTED", "RESCHEDULED"], async (c, r) => {
-    if (!r.accepted_at) fail("Accept the request first");
+    if (!r.accepted_at) fail("Accept the order first");
     await markConfirmed(c, r, user);
   });
 }
@@ -305,8 +326,8 @@ export function confirmByToken(token: string) {
 /** Tells the customer how far their currency order has got. Separate from the status, so the visit workflow is unchanged. */
 export function setPrep(user: User, id: number, prep: string) {
   return act(user, id, "request.manage", BOOKED, async (c, r) => {
-    if (!r.accepted_at) fail("Accept the request first");
-    if (r.type !== "BUY") fail("There is no currency to prepare for a Sell request");
+    if (!r.accepted_at) fail("Accept the order first");
+    if (r.type !== "BUY") fail("There is no currency to prepare for a Sell order");
     if (prep !== "PREPARING" && prep !== "READY") fail("Unknown step");
     if (r.prep === prep || r.prep === "READY") fail("That has already been recorded");
     // Being ready starts the shorter guarantee, but never extends the latest time already promised.
@@ -322,7 +343,7 @@ export function setPrep(user: User, id: number, prep: string) {
 
 export function markArrived(user: User, id: number) {
   return act(user, id, "request.process", BOOKED, async (c, r) => {
-    if (!r.accepted_at) fail("Accept the request first");
+    if (!r.accepted_at) fail("Accept the order first");
     await c.query("insert into customer_visit_records(request_id, arrived_by) values ($1,$2)", [id, user.id]);
     await setStatus(c, r, user, "CUSTOMER_ARRIVED");
     await notify(c, id, r.branch_id, `Customer arrived for ${r.reference}`);
@@ -344,13 +365,13 @@ export function cancel(user: User, id: number, reason: string) {
     if (!reason.trim()) fail("Give a reason");
     await setStatus(c, r, user, "CANCELLED", reason);
     await queueEmail(c, "cancelled", id, r.customer_email, mailVars(r, { message: reason }));
-    await notify(c, id, r.branch_id, `Request ${r.reference} cancelled`);
+    await notify(c, id, r.branch_id, `Order ${r.reference} cancelled`);
   });
 }
 
 export function markNoShow(user: User, id: number) {
   return act(user, id, "request.manage", BOOKED, async (c, r) => {
-    if (!r.accepted_at) fail("Only accepted requests can be marked as no-show");
+    if (!r.accepted_at) fail("Only accepted orders can be marked as no-show");
     const due = await one("select $1::timestamp < localtimestamp as past", [r.visit_at], c);
     if (!due.past) fail("The visit time has not passed yet");
     await setStatus(c, r, user, "NO_SHOW");
@@ -361,10 +382,10 @@ export function markNoShow(user: User, id: number) {
 export function assignBranch(user: User, id: number, branchId: number, reason: string) {
   return tx(async (c) => {
     require_(user, "request.route");
-    if (!isHeadOffice(user)) fail("Only Head Office can move requests");
+    if (!isHeadOffice(user)) fail("Only Head Office can move orders");
     const r = await getRequest(user, id, c, true);
-    if (CLOSED.includes(r.status) || ["CUSTOMER_ARRIVED", "VERIFICATION", "PROCESSING", "AWAITING_PAYMENT", "AWAITING_HANDOVER"].includes(r.status))
-      fail("This request can no longer be moved");
+    if (CLOSED.includes(r.status) || SERVING.includes(r.status))
+      fail("This order can no longer be moved");
     if (r.branch_id === branchId) fail("It is already at that branch");
     if (!(await one("select 1 from branches where id=$1 and active", [branchId], c))) fail("That branch is not available");
     await c.query("insert into branch_request_assignments(request_id,from_branch_id,to_branch_id,assigned_by,reason) values ($1,$2,$3,$4,$5)",
@@ -373,7 +394,7 @@ export function assignBranch(user: User, id: number, branchId: number, reason: s
     await c.query("update customer_requests set branch_id=$2, assigned_staff_id=null, accepted_by=null, accepted_at=null, prep='NONE' where id=$1", [id, branchId]);
     r.branch_id = branchId;
     await setStatus(c, r, user, "PENDING_REVIEW", `Assigned by Head Office. ${reason}`);
-    await notify(c, id, branchId, `Request ${r.reference} assigned to your branch`);
+    await notify(c, id, branchId, `Order ${r.reference} assigned to your branch`);
     const moved = await getRequest(user, id, c);
     await queueEmail(c, "contact_customer", id, r.customer_email, mailVars(moved, {
       message: `Your request is now with ${moved.branch_name}, ${moved.branch_address}. The branch will confirm your visit.`,

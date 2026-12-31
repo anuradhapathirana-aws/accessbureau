@@ -6,7 +6,7 @@ export async function dashboard(user: User) {
   require_(user, "request.view");
   const b = [user.branch_id];
   const counts = await one(
-    `select count(*) filter (where r.created_at::date = current_date)::int "Today's requests",
+    `select count(*) filter (where r.created_at::date = current_date)::int "Today's orders",
       count(*) filter (where status='NEW')::int "New",
       count(*) filter (where status in ('PENDING_REVIEW','AWAITING_CONFIRMATION') or (status='RESCHEDULED' and accepted_at is null))::int "Pending",
       count(*) filter (where status in ('ACCEPTED','CUSTOMER_CONFIRMED') or (status='RESCHEDULED' and accepted_at is not null))::int "Accepted",
@@ -15,7 +15,7 @@ export async function dashboard(user: User) {
       count(*) filter (where status='COMPLETED')::int "Completed",
       count(*) filter (where status='CANCELLED')::int "Cancelled",
       count(*) filter (where status='NO_SHOW')::int "No-shows",
-      count(*)::int "All requests"
+      count(*)::int "All orders"
      from customer_requests r left join customer_appointments a on a.request_id=r.id and a.current
      where ($1::int is null or r.branch_id=$1)`, b);
   const showMoney = can(user, "reports.view");

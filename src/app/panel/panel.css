@@ -30,3 +30,54 @@
 .side .burger i{position:absolute;top:9px;right:8px;width:11px;height:11px;border-radius:50%;background:#ffea35}
 .side .fold{display:none}.side.open .fold{display:flex}
 }
+
+/* Status colours: yellow needs staff, blue is booked, navy is at the counter, green is done, grey or red is closed */
+.staff .badge{display:inline-block;background:#e3e8f0;color:#26324a;font-weight:600}
+.staff :is(.s-NEW,.s-PENDING_REVIEW,.s-AWAITING_CONFIRMATION){background:#ffea35;color:#10004f}
+.staff :is(.s-ACCEPTED,.s-CUSTOMER_CONFIRMED,.s-RESCHEDULED){background:#d5e4f7;color:#003882}
+.staff :is(.s-CUSTOMER_ARRIVED,.s-VERIFICATION,.s-PROCESSING,.s-AWAITING_PAYMENT,.s-AWAITING_HANDOVER){background:#10004f;color:#fff}
+.staff :is(.s-COMPLETED,.p-READY){background:#d3efd8;color:#14532d}
+.staff :is(.s-REJECTED,.s-NO_SHOW,.urgent){background:#fbdcdc;color:#8a1c1c}
+/* Orders list */
+.tabs{display:flex;gap:4px;margin:0 0 16px;border-bottom:2px solid var(--line);overflow-x:auto}
+.tabs a{display:flex;align-items:center;gap:8px;min-height:46px;padding:0 14px;color:#3c4860;font-weight:600;text-decoration:none;white-space:nowrap;border-bottom:4px solid transparent}
+.tabs a:hover{background:#e9edf4}
+.tabs a[aria-current]{color:var(--navy);border-color:var(--accent)}
+.tabs b{padding:0 8px;border-radius:10px;background:#e3e8f0;font-size:13px;line-height:22px}
+.tabs a[aria-current] b{background:var(--navy);color:#fff}
+.staff .find{overflow:visible}.staff .find .check{flex:0 0 auto;margin-bottom:16px}
+.staff .find :is(input:not([type=checkbox]),.ss-button,button){min-height:42px}
+.found{margin:0 0 12px}
+.orders small{display:block;color:#5d6b7c;font-size:13px}
+.orders td{padding-block:10px}.orders tbody tr:hover{background:#f4f7fb}
+.orders td a{font-weight:600}
+.kind{display:inline-block;min-width:36px;font-weight:600;color:#003882}.kind.SELL{color:#7a4a00}
+.orders .none{color:#8a1c1c}
+/* One order */
+.backlink{display:inline-block;padding:8px 0;font-weight:600}
+.ohead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}.ohead h1{margin:0 4px 0 0;font-size:26px}
+.osum{margin:6px 0 16px;font-size:18px}
+.steps{display:flex;gap:4px;list-style:none;margin:0 0 18px;padding:0}
+.steps li{flex:1;padding-top:8px;border-top:5px solid #d3dae5;color:#5d6b7c;font-size:14px}
+.steps .done{border-color:var(--accent);color:var(--navy)}.steps [aria-current]{font-weight:700}
+.ocols{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+.ocols dl{margin:0}.ocols dt{color:#5d6b7c;font-size:13px}.ocols dd{margin:0 0 10px;overflow-wrap:anywhere}.ocols dd.pre{white-space:pre-line}
+.ocols .line{margin:0 0 8px}
+.ocols aside .row{display:block}.ocols aside form{margin-bottom:14px}
+.staff .next{border-top:5px solid #ffea35}
+.next>form,.next>.row{margin-bottom:12px}.next .big{min-height:52px}
+.others{margin-top:20px;padding-top:4px;border-top:1px solid var(--line)}
+.others h3{margin:12px 0 8px;font-size:15px}
+.others>form{display:inline-block;margin:0 8px 8px 0}
+.others details{margin:0;border-top:1px solid var(--line)}
+.others summary{padding:11px 0}
+.others details form{padding-bottom:14px}
+@media(max-width:1100px){.ocols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){
+.steps li{font-size:12px;overflow-wrap:anywhere}
+.staff .find>*{flex-basis:100%}
+.orders,.orders tbody{display:block}.orders thead{display:none}
+.orders tr{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.orders td{padding:0;border:0}
+.orders td:last-child{grid-area:1/2;text-align:right}
+}

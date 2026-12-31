@@ -16,7 +16,7 @@ export default async function Panel({ children }: { children: React.ReactNode })
        (select name from branches where id=$2) branch, (select name from branch_roles where key=$3) role`, [u.id, u.branch_id, u.role]);
   // Hiding a link is only for convenience: every page checks the permission itself.
   const daily: MenuItem[] = [{ href: "/panel", label: "Dashboard", icon: "dashboard" }];
-  if (can(u, "request.view")) daily.push({ href: "/panel/requests", label: "Requests", icon: "requests" });
+  if (can(u, "request.view")) daily.push({ href: "/panel/requests", label: "Orders", icon: "orders" });
   daily.push({ href: "/panel/notifications", label: "Notifications", icon: "notifications", count: x.unread });
   const manage: MenuItem[] = [];
   if (can(u, "rates.manage")) manage.push({ href: "/panel/rates", label: "Rates", icon: "rates" });

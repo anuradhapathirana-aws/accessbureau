@@ -119,7 +119,7 @@ $env:TEST_DATABASE_URL="postgres://USER:PASSWORD@localhost:5432/accessbureau_tes
 | `src/lib/contact.ts`, `reviews.ts`, `dashboard.ts` | Contact form; Google reviews; staff dashboard figures |
 | `src/lib/site.ts` | Company details and links shown on the public site |
 | `src/app/actions.ts` | Server actions: read the form, check the user, call `src/lib` |
-| `src/app/panel/` | Staff screens |
+| `src/app/panel/` | Staff screens: `layout.tsx` and `menu.tsx` (side menu), `panel.css` (their styles), `requests/` (Orders) |
 | `src/app/request/form.tsx`, `confirm/[token]/` | The 3-step order form; the customer's tracking page |
 | `src/app/chrome.tsx`, `hero.tsx`, `site.css` | Public header and footer, hero and calculator, public styles |
 | `src/app/search-select.tsx`, `branch-map.tsx`, `icons.tsx` | Searchable dropdown; Contact page map; icons |
@@ -163,6 +163,12 @@ A change flows: form -> `actions.ts` -> `src/lib` -> PostgreSQL. Put rules in `s
 Add a new numbered file to `db/migrations/`, such as `004_customer_accounts.sql`. Setup runs each file once, in order, in
 a transaction. Do not edit `schema.sql` or a migration that has already run. Email templates live in the database, so
 changing one in `email.ts` also needs a migration. Back up first, and ask before anything that drops or rewrites data.
+
+## Staff screens
+
+- Staff see the word **Order**, never "request". The code, database, permissions and `/panel/requests` address keep "request".
+- Restyled so far: login, menu, orders list and order page. The other screens still have the plain style; match these.
+- A new status also needs a place in `VIEWS` (`requests.ts`) and a badge colour in `panel.css`.
 
 ## Public site design
 
@@ -221,7 +227,8 @@ Update this list as items are finished.
 **Stage 3: backend (next, in this order)**
 - [x] 1. Login and form protection (`limits.ts`). Wrong passwords per 15 minutes: 5 per account and address, 20 per address,
       30 per account in total. Per hour and address: 10 orders, 5 messages
-- [ ] 2. Two-step login for staff
+- [ ] 2. Two-step login for staff. **Postponed by the user on 31 December 2026: remind them** when starting a new backend task,
+      and always before launch. Agreed: authenticator app with backup codes, required for all staff
 - [ ] 3. Customer accounts: optional registration, saved details, order history. Ordering without an account must keep working
 - [ ] 4. Rate alerts by email, with an unsubscribe link
 - [ ] 5. Follow-up of unfinished orders: only with an unticked consent box, one email, unsubscribe, and automatic deletion
@@ -242,6 +249,7 @@ with someone else's address and read their orders)? Password or emailed sign-in 
 - **Medium:** running the app with a database login that cannot switch off the append-only triggers is untested.
 
 **Before launch**
+- [ ] Two-step login for staff (postponed, see stage 3): do not go live without raising it again
 - [ ] Start from a clean database with no demo or test data: a currency the rates API does not return would keep its 2023 rate
 - [ ] Client to confirm the buy and sell margins for each currency
 - [ ] Liverpool Street: correct phone number (demo data has 00000000000; live shows 02072833597) and map position (the old

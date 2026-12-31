@@ -21,10 +21,10 @@ export default async function Dashboard() {
       <thead><tr><th>Currency</th><th>Received</th><th>Issued</th></tr></thead>
       <tbody>{d.currencies.map((c) => <tr key={c.currency}><td>{c.currency}</td><td>{c.received}</td><td>{c.issued}</td></tr>)}</tbody></table></div>}
     {d.branches.length > 0 && <div className="card"><h2>Branch performance (all time)</h2><table>
-      <thead><tr><th>ID</th><th>Branch</th><th>Active</th><th>Requests</th><th>Completed</th>{d.today && <><th>Value £</th><th>Margin £</th></>}</tr></thead>
+      <thead><tr><th>ID</th><th>Branch</th><th>Active</th><th>Orders</th><th>Completed</th>{d.today && <><th>Value £</th><th>Margin £</th></>}</tr></thead>
       <tbody>{d.branches.map((b) => <tr key={b.code}><td>{b.code}</td><td>{b.name}</td><td>{b.active ? "Yes" : "No"}</td><td>{b.requests}</td><td>{b.completed}</td>{d.today && <><td>{b.value}</td><td>{b.margin}</td></>}</tr>)}</tbody></table></div>}
     {sync && <p className="muted">Last rate sync: {sync[0] ? `${sync[0].ok ? "OK" : "FAILED"} - ${sync[0].detail}` : "never run"}</p>}
-    <div className="card"><h2>Open requests</h2>{open.length === 0 ? <p className="muted">Nothing waiting.</p> : <table><tbody>
+    <div className="card"><h2>Open orders</h2>{open.length === 0 ? <p className="muted">Nothing waiting.</p> : <table><tbody>
       {open.map((r) => <tr key={r.id}><td><Link href={`/panel/requests/${r.id}`}>{r.reference}</Link></td><td>{r.customer_name}</td><td>{r.branch_name ?? "Unassigned"}</td><td>{r.visit_at && fmtVisit(r.visit_at)}</td><td><Status s={r.status} /></td></tr>)}
     </tbody></table>}</div>
   </>);

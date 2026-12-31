@@ -1,7 +1,8 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, type Search } from "../../../../lib/web";
 import { can, isHeadOffice } from "../../../../lib/auth";
-import { getRequest, fmtVisit, UNREVIEWED, BOOKED, CLOSED, STATUS_LABEL } from "../../../../lib/requests";
+import { getRequest, fmtVisit, UNREVIEWED, BOOKED, CLOSED, STATUS_LABEL, trackSteps } from "../../../../lib/requests";
 import { legs } from "../../../../lib/transactions";
 import { rateFor } from "../../../../lib/rates";
 import { rows, one } from "../../../../lib/db";
@@ -41,24 +42,27 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
     <details><summary>{label}</summary><Form op={op}><label>Message or reason<textarea name="message" required /></label><button className={danger ? "danger" : ""}>{label}</button></Form></details>);
   const l = t ? legs(t) : null;
 
-  return (<>
-    <h1>{r.reference} <Status s={r.status} /></h1>
-    <Messages q={await searchParams} />
-    <div className="card"><table><tbody>
-      <tr><th>Customer</th><td>{r.customer_name} · {r.customer_email} · {r.customer_phone}</td></tr>
-      <tr><th>Request</th><td>{r.type === "BUY" ? "Buy" : "Sell"} {r.amount} {r.currency} (quoted {r.quoted_rate} per £1{r.quoted_gbp && `, £${r.quoted_gbp}`})</td></tr>
-      {others.length > 0 && <tr><th>Same order</th><td>{others.map((o) => <div key={o.id}><a href={`/panel/requests/${o.id}`}>{o.reference}</a> {o.amount} {o.currency} <Status s={o.status} /></div>)}
-        <span className="muted">Handle each currency in turn.</span></td></tr>}
-      <tr><th>Rate guarantee</th><td>{r.rate_expires_at ? `${r.rate_locked ? "Until" : "Ended"} ${when(r.rate_expires_at)}` : "None"}</td></tr>
-      {r.prep !== "NONE" && <tr><th>Preparation</th><td>{r.prep === "READY" ? "Ready to collect" : "Being prepared"}</td></tr>}
-      <tr><th>Branch</th><td>{r.branch_name ?? "Unassigned"}</td></tr>
-      <tr><th>Visit</th><td>{r.visit_at ? fmtVisit(r.visit_at) : "No time chosen"}{r.accepted_at ? ` · accepted ${when(r.accepted_at)}` : " · not yet accepted"}</td></tr>
-      {r.notes && <tr><th>Customer notes</th><td>{r.notes}</td></tr>}
-      {visit && <tr><th>Visit record</th><td>Arrived {when(visit.arrived_at)}{visit.id_type && ` · ${visit.id_type} ending ${visit.id_last4}`}</td></tr>}
-    </tbody></table></div>
+  const { steps, at } = trackSteps(r);
+  const money = r.quoted_gbp ? ` · £${r.quoted_gbp}` : "";
 
-    {(!CLOSED.includes(r.status) || r.status === "NO_SHOW") && <div className="card"><h2>Next step</h2>
-      {manage && UNREVIEWED.includes(r.status) && !r.accepted_at && <Form op="accept"><button className="big">Accept request</button></Form>}
+  return (<>
+    <Link className="backlink" href="/panel/requests">← All orders</Link>
+    <div className="ohead"><h1>{r.reference}</h1><Status s={r.status} />
+      {r.prep !== "NONE" && !CLOSED.includes(r.status) && <span className={`badge p-${r.prep}`}>{r.prep === "READY" ? "Ready to collect" : "Being prepared"}</span>}
+      {r.priority !== "NORMAL" && <span className="badge urgent">{r.priority === "URGENT" ? "Urgent" : "High priority"}</span>}</div>
+    <p className="osum">{r.type === "BUY" ? "Customer buys" : "Customer sells"} <strong>{r.amount} {r.currency}</strong>{money}</p>
+    <Messages q={await searchParams} />
+    {(!CLOSED.includes(r.status) || r.status === "COMPLETED") && <ol className="steps" aria-label="Order progress">{steps.map((x, i) =>
+      <li key={x} className={i <= at ? "done" : undefined} aria-current={i === at ? "step" : undefined}>{x}</li>)}</ol>}
+
+    <div className="ocols">
+    <div>
+    {others.length > 0 && <div className="card"><h2>Other currencies in this order</h2>
+      {others.map((o) => <p className="line" key={o.id}><Link href={`/panel/requests/${o.id}`}>{o.reference}</Link> {o.amount} {o.currency} <Status s={o.status} /></p>)}
+      <p className="muted">Handle each currency in turn.</p></div>}
+
+    {(!CLOSED.includes(r.status) || r.status === "NO_SHOW") && <div className="card next"><h2>Next step</h2>
+      {manage && UNREVIEWED.includes(r.status) && !r.accepted_at && <Form op="accept"><button className="big">Accept order</button></Form>}
       {manage && r.type === "BUY" && BOOKED.includes(r.status) && r.accepted_at && r.prep !== "READY" && <div className="row">
         {r.prep === "NONE" && <Form op="prep"><input type="hidden" name="prep" value="PREPARING" /><button>Mark as being prepared</button></Form>}
         <Form op="prep"><input type="hidden" name="prep" value="READY" /><button>Ready to collect: email customer</button></Form></div>}
@@ -69,7 +73,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
         <label className="check"><input type="checkbox" name="checked" required />I have checked the customer&apos;s details and identification</label>
         <button className="big">Record verification</button></Form>}
       {process && rate && <Form op="start">
-        <p>{rate.locked ? "Guaranteed rate" : "Current rate"}: <strong>{rate.rate}</strong> {r.currency} per £1. Quoted at request: {r.quoted_rate}.</p>
+        <p>{rate.locked ? "Guaranteed rate" : "Current rate"}: <strong>{rate.rate}</strong> {r.currency} per £1. Quoted when ordered: {r.quoted_rate}.</p>
         {rate.stale && <p className="msg error" role="alert">Automatic rates have not updated for over 24 hours. Ask Head Office to check the rate before you continue.</p>}
         <input type="hidden" name="shownRate" value={rate.rate} />
         <div className="row">
@@ -105,27 +109,17 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
           <button className="big">MARK AS COMPLETED</button></Form>}
         {paid.length < 2 && <Reason op="void" label="Cancel this transaction" danger />}
       </>}
-      {manage && <>
+      {manage && <div className="others"><h3>Other actions</h3>
         {r.accepted_at && ["ACCEPTED", "RESCHEDULED"].includes(r.status) && <Form op="confirm"><button>Customer confirmed by phone</button></Form>}
         {[...UNREVIEWED, ...BOOKED, "NO_SHOW"].includes(r.status) && <details><summary>Reschedule visit</summary><Form op="reschedule">
           <div className="row"><label>Date<input type="date" name="date" required /></label><label>Time<input type="time" name="time" required /></label></div>
           <label>Note to customer<textarea name="message" /></label><button>Reschedule</button></Form></details>}
-        {UNREVIEWED.includes(r.status) && !r.accepted_at && <><Reason op="info" label="Request more information" /><Reason op="reject" label="Reject request" danger /></>}
-        {[...UNREVIEWED, ...BOOKED, "CUSTOMER_ARRIVED", "VERIFICATION"].includes(r.status) && <Reason op="cancel" label="Cancel request" danger />}
+        {UNREVIEWED.includes(r.status) && !r.accepted_at && <><Reason op="info" label="Ask for more information" /><Reason op="reject" label="Reject order" danger /></>}
+        {[...UNREVIEWED, ...BOOKED, "CUSTOMER_ARRIVED", "VERIFICATION"].includes(r.status) && <Reason op="cancel" label="Cancel order" danger />}
         {BOOKED.includes(r.status) && r.accepted_at && <Form op="noshow"><button className="danger">Mark as no-show</button></Form>}
         <Reason op="contact" label="Contact customer" />
-      </>}
-      {!r.branch_id && <p>Assign this request to a branch before it can be handled.</p>}
-    </div>}
-
-    {(can(u, "request.assign_staff") || (isHeadOffice(u) && can(u, "request.route"))) && !CLOSED.includes(r.status) && <div className="card"><h2>Management</h2>
-      {isHeadOffice(u) && can(u, "request.route") && <>
-        <Form op="assignBranch"><div className="row"><SearchSelect label="Assign or transfer to" name="branchId"
-          options={(await rows("select id,name from branches where active and id is distinct from $1 order by code", [r.branch_id])).map((b) => ({ value: String(b.id), label: b.name }))} /><label>Reason<input name="message" /></label><button>Move</button></div></Form>
-        <Form op="priority"><div className="row"><SearchSelect label="Priority" name="priority" defaultValue={r.priority} options={["NORMAL", "HIGH", "URGENT"].map((x) => ({ value: x, label: x }))} /><button>Set</button></div></Form>
-      </>}
-      {can(u, "request.assign_staff") && r.branch_id && <Form op="assignStaff"><div className="row"><SearchSelect label="Assigned staff" name="staffId" defaultValue={String(r.assigned_staff_id ?? "")}
-        options={[{ value: "", label: "Anyone at the branch" }, ...(await rows("select id,name from branch_users where branch_id=$1 and active order by name", [r.branch_id])).map((s) => ({ value: String(s.id), label: s.name }))]} /><button>Assign</button></div></Form>}
+      </div>}
+      {!r.branch_id && <p>Assign this order to a branch before it can be handled.</p>}
     </div>}
 
     {txs.length > 0 && <div className="card"><h2>Transactions</h2><table><tbody>
@@ -139,5 +133,35 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
       <thead><tr><th>When</th><th>From</th><th>To</th><th>Staff</th><th>Branch</th><th>Comment</th></tr></thead>
       <tbody>{history.map((h) => <tr key={h.id}><td>{when(h.at)}</td><td>{h.previous_status && STATUS_LABEL[h.previous_status]}</td><td>{STATUS_LABEL[h.new_status]}</td><td>{h.staff ?? "Customer"}</td><td>{h.branch}</td><td>{h.comment}</td></tr>)}</tbody>
     </table></div>
+    </div>
+
+    <aside>
+    <div className="card"><h2>Customer</h2><dl>
+      <dt>Name</dt><dd>{r.customer_name}</dd>
+      <dt>Phone</dt><dd><a href={`tel:${r.customer_phone.replace(/[^+\d]/g, "")}`}>{r.customer_phone}</a></dd>
+      <dt>Email</dt><dd><a href={`mailto:${r.customer_email}`}>{r.customer_email}</a></dd>
+      {r.notes && <><dt>Notes from the customer</dt><dd className="pre">{r.notes}</dd></>}
+      {visit && <><dt>Visit record</dt><dd>Arrived {when(visit.arrived_at)}{visit.id_type && ` · ${visit.id_type} ending ${visit.id_last4}`}</dd></>}
+    </dl></div>
+    <div className="card"><h2>Order</h2><dl>
+      <dt>Received</dt><dd>{when(r.created_at)}</dd>
+      <dt>Quoted rate</dt><dd>{r.quoted_rate} {r.currency} per £1</dd>
+      <dt>Rate guarantee</dt><dd>{r.rate_expires_at ? `${r.rate_locked ? "Until" : "Ended"} ${when(r.rate_expires_at)}` : "None"}</dd>
+      <dt>Branch</dt><dd>{r.branch_name ?? "Unassigned"}</dd>
+      <dt>Visit</dt><dd>{r.visit_at ? fmtVisit(r.visit_at) : "No time chosen"}</dd>
+      <dt>Accepted</dt><dd>{r.accepted_at ? when(r.accepted_at) : "Not yet"}</dd>
+    </dl></div>
+    {(can(u, "request.assign_staff") || (isHeadOffice(u) && can(u, "request.route"))) && !CLOSED.includes(r.status) && <div className="card"><h2>Management</h2>
+      {isHeadOffice(u) && can(u, "request.route") && <>
+        <Form op="assignBranch"><div className="row"><SearchSelect label="Assign or transfer to" name="branchId"
+          options={(await rows("select id,name from branches where active and id is distinct from $1 order by code", [r.branch_id])).map((b) => ({ value: String(b.id), label: b.name }))} /><label>Reason<input name="message" /></label><button>Move</button></div></Form>
+        <Form op="priority"><div className="row"><SearchSelect label="Priority" name="priority" defaultValue={r.priority} options={["NORMAL", "HIGH", "URGENT"].map((x) => ({ value: x, label: x }))} /><button>Set</button></div></Form>
+      </>}
+      {can(u, "request.assign_staff") && r.branch_id && <Form op="assignStaff"><div className="row"><SearchSelect label="Assigned staff" name="staffId" defaultValue={String(r.assigned_staff_id ?? "")}
+        options={[{ value: "", label: "Anyone at the branch" }, ...(await rows("select id,name from branch_users where branch_id=$1 and active order by name", [r.branch_id])).map((s) => ({ value: String(s.id), label: s.name }))]} /><button>Assign</button></div></Form>}
+    </div>}
+
+    </aside>
+    </div>
   </>);
 }

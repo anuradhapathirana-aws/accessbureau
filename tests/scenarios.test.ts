@@ -237,6 +237,20 @@ test("orders and messages are limited per address; a refused order does not coun
   await assert.rejects(send(5), /Too many messages/);
 });
 
+test("order tabs: each open order is in exactly one stage, counts match the lists, and branches stay apart", async () => {
+  for (const who of [boss, london, bham]) {
+    const n = await R.countRequests(who);
+    assert.equal(n.open, n.review + n.booked + n.serving);
+    assert.equal(n.all, n.open + n.closed);
+    for (const view of ["open", "review", "booked", "serving", "closed", "all"] as const)
+      assert.equal((await R.listRequests(who, { view })).length, n[view]);
+  }
+  const [all, l, b] = await Promise.all([boss, london, bham].map((x) => R.countRequests(x)));
+  assert.ok(l.all > 0 && all.all >= l.all + b.all);
+  assert.ok((await R.listRequests(bham, { q: "AB-REQ" })).every((r) => r.branch_name === "Victoria Street"));
+  assert.ok(!R.isView("constructor") && !R.isView("all; drop table x") && R.isView("review"));
+});
+
 test("the visitor's address cannot be faked with a header", async () => {
   const { visitorIp } = await import("../src/lib/limits");
   assert.equal(visitorIp("1.1.1.1, 203.0.113.9", 1), "203.0.113.9"); // 1.1.1.1 was typed in by the visitor
