@@ -29,6 +29,7 @@ const submit = ({ currency = "EUR", amount = "500", shownRate, ...o }: any = {})
   type: "BUY", lines: [{ currency, amount, shownRate }] as { currency: string; amount: string; shownRate?: string }[], branchId: londonId, date: day, time: "11:00",
   name: "Jane Doe", email: `c${Math.random().toString(36).slice(2)}@example.com`, phone: "07700 900123", ip: Math.random().toString(), ...o,
 });
+const saveRate = (currency: string, mid: string, visible?: boolean) => A.saveRates(boss, [{ currency, mid, buy: "2.5", sell: "2.5", visible }]);
 const status = async (id: number) => (await one("select status from customer_requests where id=$1", [id])).status;
 const shownRate = async (type: "BUY" | "SELL") => (await (await import("../src/lib/rates")).currentRate("EUR", type)).rate;
 
@@ -71,7 +72,7 @@ test("3-5: arrive, verify, transact, complete, thank-you once", async () => {
   await R.verifyCustomer(staff, id, "Passport", "1234", true);
   // the guarantee has ended and the rate moves between request and visit
   await pool().query("update customer_requests set rate_expires_at=now() - interval '1 minute' where id=$1", [id]);
-  await A.saveRate(boss, "EUR", "1.20", "2.5", "2.5");
+  await saveRate("EUR", "1.20");
   const rate = await shownRate("BUY");
   const start = { amount: "500", fee: "3", method: "CASH", shownRate: rate, customerAgreed: false };
   await assert.rejects(T.startTransaction(staff, id, start), /customer must agree/);
@@ -262,6 +263,24 @@ test("customer emails say order; the wording change keeps text edited by Head Of
   await pool().query("update email_templates set subject=$1, body=$2 where key='info_required'", [before.subject, before.body]);
 });
 
+test("rates: only changed fields are saved, all or nothing, and a margin never puts an old rate back on sale", async () => {
+  const { STALE } = await import("../src/lib/rates");
+  const aud = () => one(`select mid_rate, buy_margin_pct b, sell_margin_pct s, source, ${STALE} stale from exchange_rates where currency='AUD'`);
+  const was = await one("select * from exchange_rates where currency='AUD'");
+  await pool().query("update exchange_rates set mid_rate=1.9, source='ExchangeRates.dev', updated_at=now() - interval '30 hours' where currency='AUD'");
+  await A.saveRates(boss, [{ currency: "AUD", sell: "3.25" }]);
+  assert.deepEqual(await aud(), { mid_rate: "1.90000000", b: was.buy_margin_pct, s: "3.250", source: "ExchangeRates.dev", stale: true });
+  await A.saveRates(boss, [{ currency: "AUD", mid: "1.95" }]);
+  assert.deepEqual(await aud(), { mid_rate: "1.95000000", b: was.buy_margin_pct, s: "3.250", source: "Manual", stale: false });
+
+  await assert.rejects(A.saveRates(boss, [{ currency: "AUD", mid: "2" }, { currency: "EUR", sell: "50" }]), /EUR: enter margins/);
+  assert.equal((await aud())!.mid_rate, "1.95000000"); // nothing from a refused save is kept
+  for (const mid of ["0", "-1", "1e3", "0x10", "1.123456789", ""]) await assert.rejects(A.saveRates(boss, [{ currency: "AUD", mid }]), /AUD: enter a rate/);
+  await assert.rejects(A.saveRates(boss, [{ currency: "ZZZ", mid: "1" }]), /Unknown currency/);
+  await assert.rejects(A.saveRates(london, [{ currency: "AUD", mid: "1" }]), /permission/);
+  await pool().query("update exchange_rates set mid_rate=$1, buy_margin_pct=$2, sell_margin_pct=$3, source=$4, updated_at=now() where currency='AUD'", [was.mid_rate, was.buy_margin_pct, was.sell_margin_pct, was.source]);
+});
+
 test("the visitor's address cannot be faked with a header", async () => {
   const { visitorIp } = await import("../src/lib/limits");
   assert.equal(visitorIp("1.1.1.1, 203.0.113.9", 1), "203.0.113.9"); // 1.1.1.1 was typed in by the visitor
@@ -312,7 +331,7 @@ test("website enquiry goes only to the branch, and is rate limited", async () =>
 
 const inHours = (n: number) => `now() + interval '${n} hours'`;
 const SET = { buyReady: "24", buyMax: "72", sell: "48", minOrder: "250" };
-const setMid = (mid: string) => A.saveRate(boss, "EUR", mid, "2.5", "2.5");
+const setMid = (mid: string) => saveRate("EUR", mid);
 
 test("a guaranteed rate survives a rate change, but only for the amount ordered", async () => {
   await setMid("1.20");
@@ -443,9 +462,9 @@ test("an order can hold up to four currencies, each served on its own", async ()
   await assert.rejects(submit({ lines: [line("EUR", "300"), line("EUR", "300")] }), /only be added once/);
   await assert.rejects(submit({ lines: ["EUR", "USD", "AUD", "CAD", "BRL"].map((c) => line(c, "300")) }), /up to 4/);
   await assert.rejects(submit({ lines: [] }), /Add a currency/);
-  await A.saveRate(boss, "USD", "1.3", "2.5", "2.5", false);
+  await saveRate("USD", "1.3", false);
   await assert.rejects(submit({ lines: [line("USD", "900")] }), /not available online/);
-  await A.saveRate(boss, "USD", "1.3", "2.5", "2.5", true);
+  await saveRate("USD", "1.3", true);
 });
 
 test("guarantee: Buy runs from when the order is ready, Sell from ordering", async () => {

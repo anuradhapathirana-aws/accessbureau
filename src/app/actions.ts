@@ -1,6 +1,7 @@
 "use server";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { run, requireUser, clientIp } from "../lib/web";
 import * as auth from "../lib/auth";
 import * as R from "../lib/requests";
@@ -164,8 +165,22 @@ export async function rateAction(f: FormData) {
   await run("/panel/rates", async () => {
     if (s(f, "op") === "settings") await A.saveOrderSettings(user, { buyReady: s(f, "buyReady"), buyMax: s(f, "buyMax"), sell: s(f, "sell"), minOrder: s(f, "minOrder") });
     else if (s(f, "op") === "sync") await syncRates().catch((e) => fail(e.message));
-    else await A.saveRate(user, s(f, "currency"), s(f, "mid"), s(f, "buy"), s(f, "sell"), f.has("visible"));
+    else fail("Unknown action");
   });
+}
+/** Called by the rates table. Returns a message instead of redirecting, so nothing typed is lost after an error. */
+export async function saveRatesAction(list: unknown): Promise<{ error?: string; ok?: string }> {
+  const user = await requireUser("rates.manage");
+  const text = (v: unknown) => v === undefined ? undefined : String(v);
+  const edits = (Array.isArray(list) ? list.slice(0, 300) : []).map((e): A.RateEdit => ({
+    currency: String(e?.currency), mid: text(e?.mid), buy: text(e?.buy), sell: text(e?.sell), visible: typeof e?.visible === "boolean" ? e.visible : undefined }));
+  try { await A.saveRates(user, edits); }
+  catch (e) {
+    if (!(e instanceof AppError)) console.error(e);
+    return { error: e instanceof AppError ? e.message : "Something went wrong. Nothing was saved" };
+  }
+  revalidatePath("/panel/rates");
+  return { ok: edits.length === 1 ? `${edits[0].currency} saved` : `${edits.length} currencies saved` };
 }
 
 export async function emailAction(f: FormData) {

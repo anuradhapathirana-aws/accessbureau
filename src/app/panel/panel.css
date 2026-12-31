@@ -117,3 +117,52 @@
 .orders .br{grid-area:4/1}.orders .vis{grid-area:4/2;text-align:right}
 .orders .rec{grid-area:5/1;color:#5d6b7c;font-size:13px}
 }
+
+/* Exchange rates */
+.rtop{display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,2.600fr);gap:16px}
+.rtop h2{color:var(--navy);margin-bottom:10px}
+.state{display:inline-flex;align-items:center;gap:9px;margin:0 0 6px;font-size:18px;font-weight:700}
+.state::before{content:"";width:12px;height:12px;border-radius:50%;background:#8893a8}.state.good::before{background:#1f8a4c}.state.bad::before{background:#c62f2f}.state.wait::before{background:#e3c800}
+.log{list-style:none;margin:8px 0 0;padding:0;max-height:200px;overflow:auto;font-size:13px}.log li{padding:8px 0;border-top:1px solid var(--line)}
+.good{color:#17663a}.bad{color:#a32020}
+.rules{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px 24px;align-items:end}
+.rules fieldset{display:flex;gap:14px;min-width:0;margin:0;padding:0;border:0}.rules legend{padding:0 0 4px;font-weight:700;color:var(--navy)}
+.rules label{flex:1;display:flex;flex-direction:column;justify-content:space-between;margin:0;font-weight:500;font-size:13.500px}.rules label input{margin-top:5px;min-height:42px}
+.rules p{grid-column:1/3;margin:0}.rules button{justify-self:end}
+.rfind{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 20px;padding:12px 16px 14px}.rfind label{flex:0 1 320px;margin:0}.rfind input{min-height:42px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{min-height:42px;padding:0 14px;background:#e9edf5;color:#33405c;border-radius:21px!important}.chips button b{margin-left:4px}
+.chips button[aria-pressed=true]{background:var(--navy);color:#fff}.chips button[aria-pressed=true] b{color:#ffea35}
+.rates thead{position:sticky;top:0;z-index:2}
+.rates th{padding:8px 12px;background:#e4e9f3;color:#33405c;font-size:13px;white-space:nowrap;vertical-align:bottom;border:0}
+.rates td{padding:8px 12px;vertical-align:middle}.rates .num{text-align:right;font-variant-numeric:tabular-nums}
+.rates th.buys{background:#d3e4fa;color:#003882}.rates th.sells{background:#fbecc8;color:#6b4200}.rates th.g{text-align:center;font-size:14px;padding-bottom:0}
+.rates td.buys{background:#f3f8fe}.rates td.sells{background:#fefaf0}.rates .num strong{font-size:16px}
+.rates :is(th,td):first-child{padding-left:16px}
+.rates .cur{white-space:nowrap}.staff main .rates .flag{width:32px;height:32px;margin-right:12px;vertical-align:middle}.rates .cur>span:last-child{display:inline-block;vertical-align:middle}
+.rates small{display:block;color:#4b5873;font-size:12.500px}
+.rates td>input:not([type=checkbox]){width:130px;min-height:40px;font-variant-numeric:tabular-nums}.rates :is(.m1,.m2)>input:not([type=checkbox]){width:84px}
+.rates input.new{border-color:#c9a900!important;background:#fffbd6;font-weight:700}.rates input[aria-invalid=true]{border-color:#c62f2f!important;background:#fdeaea}
+.rates tr.edited .cur{box-shadow:inset 5px 0 #ffea35}.rates .far{color:#a32020;font-weight:700}
+.tag{display:inline-block;padding:2px 10px;border-radius:10px;background:#e3e8f0;color:#26324a;font-size:12.500px;font-weight:600;white-space:nowrap}
+.tag.good{background:#d3efd8;color:#14532d}.tag.bad{background:#fbdcdc;color:#8a1c1c}.tag.hand{background:#d5e4f7;color:#003882}.tag.demo{background:#fff3b0;color:#5c4600}
+.web input[role=switch]{appearance:none;position:relative;width:46px;height:26px;margin:0;padding:0;border:0!important;border-radius:13px!important;background:#8893a8;cursor:pointer}
+.web input[role=switch]::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s}
+.web input[role=switch]:checked{background:#1f8a4c}.web input[role=switch]:checked::after{left:23px}
+.staff main :is(input,button):focus-visible{outline:3px solid #2f7de1;outline-offset:2px}
+.savebar{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;gap:12px;padding:12px 14px 12px 20px;border-radius:14px;background:var(--navy);color:#fff;box-shadow:0 10px 30px #10004f66}
+.savebar p{flex:1;margin:0}.savebar strong{color:#ffea35}.savebar .bad{color:#ffc9c9;font-weight:600}
+.savebar button{min-height:44px;background:#ffea35;color:var(--navy);font-weight:700}.savebar .undo{background:transparent;color:#fff;border:1px solid #ffffff80}
+@media(max-width:1250px){.rtop{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){
+.rules{grid-template-columns:minmax(0,1fr)}.rules p{grid-column:auto}.rules button{justify-self:stretch}.rfind label{flex-basis:100%}
+.rates,.rates tbody{display:block}.rates thead{display:none}
+.rates tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.rates tr.edited{box-shadow:inset 5px 0 #ffea35}.rates tr.edited .cur{box-shadow:none}
+.rates td,.rates td:first-child{padding:0;border:0;background:none!important;text-align:left!important}
+.rates td[data-label]::before{content:attr(data-label);display:block;margin-bottom:3px;font-size:12.500px;font-weight:600;color:#4b5873}
+.rates td>input:not([type=checkbox]),.rates :is(.m1,.m2)>input:not([type=checkbox]){width:100%}
+.rates .num strong{line-height:40px;font-size:18px}
+.rates .web{text-align:right!important;grid-area:1/2}.rates .mid{grid-area:2/1}.rates .src{grid-area:2/2;align-self:end}
+.savebar{flex-wrap:wrap}.savebar p{flex-basis:100%}.savebar button{flex:1}
+}

@@ -94,15 +94,27 @@ export async function saveOrderSettings(user: User, v: Record<keyof OrderSetting
   });
 }
 
-export async function saveRate(user: User, currency: string, mid: string, buyPct: string, sellPct: string, visible?: boolean) {
+/** Only the fields that were changed. Margins are named from the company's side: `sell` applies when a customer buys. */
+export interface RateEdit { currency: string; mid?: string; buy?: string; sell?: string; visible?: boolean }
+
+export async function saveRates(user: User, edits: RateEdit[]) {
   require_(user, "rates.manage");
-  if (!(Number(mid) > 0) || !(Number(buyPct) >= 0 && Number(buyPct) < 50) || !(Number(sellPct) >= 0 && Number(sellPct) < 50))
-    fail("Enter a positive rate and margins between 0 and 50");
-  await pool().query(
-    `insert into exchange_rates(currency,mid_rate,buy_margin_pct,sell_margin_pct,source) values ($1,$2,$3,$4,'Manual')
-     on conflict (currency) do update set mid_rate=$2,buy_margin_pct=$3,sell_margin_pct=$4,
-       source=case when exchange_rates.mid_rate=$2 then exchange_rates.source else 'Manual' end, updated_at=now()`,
-    [currency, mid, buyPct, sellPct]);
-  if (visible !== undefined) await pool().query("update currencies set web_visible=$2 where code=$1", [currency, visible]);
-  await logActivity(user, "rate.update", { currency, mid, buyPct, sellPct, visible });
+  if (!edits.length) fail("There is nothing to save");
+  await tx(async (c) => {
+    for (const e of edits) {
+      const now = (await one("select c.code, r.mid_rate from currencies c left join exchange_rates r on r.currency=c.code where c.code=$1", [e.currency], c)) ?? fail("Unknown currency");
+      if (e.mid !== undefined && !(/^\d{1,9}(\.\d{1,8})?$/.test(e.mid) && Number(e.mid) > 0)) fail(`${now.code}: enter a rate above 0, with up to 8 decimals`);
+      for (const m of [e.buy, e.sell]) if (m !== undefined && !(/^\d{1,2}(\.\d{1,3})?$/.test(m) && Number(m) < 50)) fail(`${now.code}: enter margins from 0 to under 50, with up to 3 decimals`);
+      if (now.mid_rate) await c.query(
+        // The date changes only with the rate. Otherwise saving a margin would put a rate that is too old back on sale.
+        `update exchange_rates set buy_margin_pct=coalesce($2,buy_margin_pct), sell_margin_pct=coalesce($3,sell_margin_pct), mid_rate=coalesce($4,mid_rate),
+           source=case when $4::numeric is null then source else 'Manual' end, updated_at=case when $4::numeric is null then updated_at else now() end where currency=$1`,
+        [e.currency, e.buy ?? null, e.sell ?? null, e.mid ?? null]);
+      else if (e.mid !== undefined) await c.query("insert into exchange_rates(currency,mid_rate,buy_margin_pct,sell_margin_pct,source) values ($1,$2,$3,$4,'Manual')",
+        [e.currency, e.mid, e.buy ?? "2.5", e.sell ?? "2.5"]);
+      else if (e.buy !== undefined || e.sell !== undefined) fail(`${now.code}: enter the mid-market rate first`);
+      if (e.visible !== undefined) await c.query("update currencies set web_visible=$2 where code=$1", [e.currency, e.visible]);
+      await logActivity(user, "rate.update", e, c);
+    }
+  });
 }
