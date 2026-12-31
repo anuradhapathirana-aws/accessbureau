@@ -168,6 +168,8 @@ changing one in `email.ts` also needs a migration. Back up first, and ask before
 
 - Staff and customers (website and emails) see the word **Order**, never "request". The code, database, permissions and `/panel/requests` address keep "request".
 - Restyled so far: login, menu, orders list and order page. The other screens still have the plain style; match these.
+- The user wants staff screens **full width** and attractive: white rounded cards, stage colours, flags, Montserrat. Use the
+  classes in `panel.css` and the parts in `order-bits.tsx`.
 - A new status also needs a place in `VIEWS` (`requests.ts`) and a badge colour in `panel.css`.
 
 ## Public site design

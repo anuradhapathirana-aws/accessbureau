@@ -6,10 +6,12 @@ import { getRequest, fmtVisit, UNREVIEWED, BOOKED, CLOSED, STATUS_LABEL, trackSt
 import { legs } from "../../../../lib/transactions";
 import { rateFor } from "../../../../lib/rates";
 import { rows, one } from "../../../../lib/db";
+import { grouped } from "../../../../lib/pricing";
 import { AppError } from "../../../../lib/errors";
 import { requestAction } from "../../../actions";
 import { SearchSelect } from "../../../search-select";
 import { Messages, Status, when } from "../../../ui";
+import { Flag, Initials } from "../../order-bits";
 
 const methodSelect = (label: string, value = "CASH") => <SearchSelect label={label} name="method" defaultValue={value}
   options={[{ value: "CASH", label: "Cash" }, { value: "CARD", label: "Card" }, { value: "BANK_TRANSFER", label: "Bank transfer" }]} />;
@@ -43,17 +45,24 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
   const l = t ? legs(t) : null;
 
   const { steps, at } = trackSteps(r);
-  const money = r.quoted_gbp ? ` · £${r.quoted_gbp}` : "";
+  // Once a transaction exists its figures are the real ones: the rate or amount can differ from the quote.
+  const deal = t ?? txs.find((x) => x.state === "COMPLETED" && !x.reverses_id && !txs.some((y) => y.reverses_id === x.id));
+  const total = deal?.gbp_amount ?? r.quoted_gbp;
 
   return (<>
     <Link className="backlink" href="/panel/requests">← All orders</Link>
-    <div className="ohead"><h1>{r.reference}</h1><Status s={r.status} />
-      {r.prep !== "NONE" && !CLOSED.includes(r.status) && <span className={`badge p-${r.prep}`}>{r.prep === "READY" ? "Ready to collect" : "Being prepared"}</span>}
-      {r.priority !== "NORMAL" && <span className="badge urgent">{r.priority === "URGENT" ? "Urgent" : "High priority"}</span>}</div>
-    <p className="osum">{r.type === "BUY" ? "Customer buys" : "Customer sells"} <strong>{r.amount} {r.currency}</strong>{money}</p>
+    <section className="ohead">
+      <div className="what">
+        <div className="tags"><h1>{r.reference}</h1><Status s={r.status} />
+          {r.prep !== "NONE" && !CLOSED.includes(r.status) && <span className={`badge p-${r.prep}`}>{r.prep === "READY" ? "Ready to collect" : "Being prepared"}</span>}
+          {r.priority !== "NORMAL" && <span className="badge urgent">{r.priority === "URGENT" ? "Urgent" : "High priority"}</span>}</div>
+        <p className="osum"><Flag code={r.currency} /><span>{r.type === "BUY" ? "Customer buys" : "Customer sells"} <strong>{grouped(deal?.foreign_amount ?? r.amount)} {r.currency}</strong></span></p>
+      </div>
+      {total && <p className="total">{!deal ? "Quoted total" : r.type === "BUY" ? "Customer pays" : "Customer receives"}<strong>£{grouped(total)}</strong></p>}
+      {(!CLOSED.includes(r.status) || r.status === "COMPLETED") && <ol className="steps" aria-label="Order progress">{steps.map((x, i) =>
+        <li key={x} className={i <= at ? "done" : undefined} aria-current={i === at ? "step" : undefined}><i aria-hidden="true">{i < at || r.status === "COMPLETED" ? "✓" : i + 1}</i>{x}</li>)}</ol>}
+    </section>
     <Messages q={await searchParams} />
-    {(!CLOSED.includes(r.status) || r.status === "COMPLETED") && <ol className="steps" aria-label="Order progress">{steps.map((x, i) =>
-      <li key={x} className={i <= at ? "done" : undefined} aria-current={i === at ? "step" : undefined}>{x}</li>)}</ol>}
 
     <div className="ocols">
     <div>
@@ -136,8 +145,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
     </div>
 
     <aside>
-    <div className="card"><h2>Customer</h2><dl>
-      <dt>Name</dt><dd>{r.customer_name}</dd>
+    <div className="card"><h2>Customer</h2><p className="person"><Initials name={r.customer_name} /><strong>{r.customer_name}</strong></p><dl>
       <dt>Phone</dt><dd><a href={`tel:${r.customer_phone.replace(/[^+\d]/g, "")}`}>{r.customer_phone}</a></dd>
       <dt>Email</dt><dd><a href={`mailto:${r.customer_email}`}>{r.customer_email}</a></dd>
       {r.notes && <><dt>Notes from the customer</dt><dd className="pre">{r.notes}</dd></>}
@@ -145,6 +153,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
     </dl></div>
     <div className="card"><h2>Order</h2><dl>
       <dt>Received</dt><dd>{when(r.created_at)}</dd>
+      <dt>Ordered</dt><dd>{grouped(r.amount)} {r.currency}{r.quoted_gbp && ` for £${grouped(r.quoted_gbp)}`}</dd>
       <dt>Quoted rate</dt><dd>{r.quoted_rate} {r.currency} per £1</dd>
       <dt>Rate guarantee</dt><dd>{r.rate_expires_at ? `${r.rate_locked ? "Until" : "Ended"} ${when(r.rate_expires_at)}` : "None"}</dd>
       <dt>Branch</dt><dd>{r.branch_name ?? "Unassigned"}</dd>
