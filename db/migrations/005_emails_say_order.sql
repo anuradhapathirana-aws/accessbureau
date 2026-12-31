@@ -1,0 +1,20 @@
+-- Customer emails say "order", like the website. Only these phrases change, so wording edited by Head Office is kept.
+update email_templates set
+  subject = replace(replace(replace(replace(replace(replace(replace(replace(subject,
+    'Currency Exchange Request Received', 'Currency Exchange Order Received'),
+    'Access Bureau Request Has Been', 'Access Bureau Order Has Been'),
+    'Request reference:', 'Order reference:'),
+    'submitting a request does NOT', 'placing an order does NOT'),
+    'Request {{reference}}', 'Order {{reference}}'),
+    'request {{reference}}', 'order {{reference}}'),
+    'Your request', 'Your order'),
+    'your request', 'your order'),
+  body = replace(replace(replace(replace(replace(replace(replace(replace(body,
+    'Currency Exchange Request Received', 'Currency Exchange Order Received'),
+    'Access Bureau Request Has Been', 'Access Bureau Order Has Been'),
+    'Request reference:', 'Order reference:'),
+    'submitting a request does NOT', 'placing an order does NOT'),
+    'Request {{reference}}', 'Order {{reference}}'),
+    'request {{reference}}', 'order {{reference}}'),
+    'Your request', 'Your order'),
+    'your request', 'your order');

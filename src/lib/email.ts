@@ -13,12 +13,12 @@ Telephone: {{phone}}
 {{message}}`,
   },
   request_received: {
-    subject: "Your Access Bureau Currency Exchange Request Received",
+    subject: "Your Access Bureau Currency Exchange Order Received",
     body: `Dear {{name}},
 
-We have received your request.
+We have received your order.
 
-Request reference: {{reference}}
+Order reference: {{reference}}
 Transaction type: {{type}}
 Currency: {{currency}}
 Amount: {{amount}}
@@ -30,20 +30,20 @@ Rate: {{rate}}
 Total: {{total}}
 Track your order: {{link}}
 
-Next steps: our branch team will review your request and email you.
+Next steps: our branch team will review your order and email you.
 
-Please note: submitting a request does NOT mean the transaction is confirmed or completed. {{rate_note}}
+Please note: placing an order does NOT mean the transaction is confirmed or completed. {{rate_note}}
 
 Kind regards,
 Access Bureau Team`,
   },
   request_accepted: {
-    subject: "Your Access Bureau Request Has Been Accepted",
+    subject: "Your Access Bureau Order Has Been Accepted",
     body: `Dear {{name}},
 
-Your request has been accepted.
+Your order has been accepted.
 
-Request reference: {{reference}}
+Order reference: {{reference}}
 Currency: {{currency}}
 Amount: {{amount}}
 Branch: {{branch}}
@@ -80,10 +80,10 @@ Kind regards,
 Access Bureau Team`,
   },
   request_rejected: {
-    subject: "About your Access Bureau request {{reference}}",
+    subject: "About your Access Bureau order {{reference}}",
     body: `Dear {{name}},
 
-We are sorry, but we are unable to accept request {{reference}}.
+We are sorry, but we are unable to accept order {{reference}}.
 
 Reason: {{message}}
 
@@ -96,7 +96,7 @@ Access Bureau Team`,
     subject: "We need more information: {{reference}}",
     body: `Dear {{name}},
 
-Before we can continue with request {{reference}}, we need the following:
+Before we can continue with order {{reference}}, we need the following:
 
 {{message}}
 
@@ -109,11 +109,11 @@ Access Bureau Team`,
     subject: "New visit details: {{reference}}",
     body: `Dear {{name}},
 
-The visit for request {{reference}} is now: {{visit}}
+The visit for order {{reference}} is now: {{visit}}
 Branch: {{branch}}, {{address}}
 {{message}}
 
-Confirm or check your request: {{link}}
+Confirm or check your order: {{link}}
 
 Kind regards,
 Access Bureau Team`,
@@ -128,7 +128,7 @@ Kind regards,
 Access Bureau Team`,
   },
   contact_customer: {
-    subject: "A message about your request {{reference}}",
+    subject: "A message about your order {{reference}}",
     body: `Dear {{name}},
 
 {{message}}
@@ -142,7 +142,7 @@ Access Bureau Team`,
     subject: "Transaction update: {{reference}}",
     body: `Dear {{name}},
 
-We have started processing your currency exchange (request {{reference}}) at {{branch}}.
+We have started processing your currency exchange (order {{reference}}) at {{branch}}.
 
 Kind regards,
 Access Bureau Team`,
@@ -151,7 +151,7 @@ Access Bureau Team`,
     subject: "Payment instructions: {{reference}}",
     body: `Dear {{name}},
 
-Payment is pending for request {{reference}}.
+Payment is pending for order {{reference}}.
 
 Amount due: £{{gbp}}
 {{message}}
@@ -187,7 +187,7 @@ Access Bureau Team`,
     subject: "Cancellation confirmation: {{reference}}",
     body: `Dear {{name}},
 
-Request {{reference}} has been cancelled.
+Order {{reference}} has been cancelled.
 
 {{message}}
 

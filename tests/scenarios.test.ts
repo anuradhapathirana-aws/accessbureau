@@ -53,7 +53,7 @@ test("1: request is saved, branch notified, confirmation email sent", async () =
     assert.ok(await one("select 1 from system_notifications where user_id=$1 and request_id=$2", [u.id, id]));
   assert.equal(await one("select 1 from system_notifications where user_id=$1", [bham.id]), undefined);
   await processEmailQueue(await defaultTransport());
-  assert.match(inbox.at(-1)!, /Your Access Bureau Currency Exchange Request Received/);
+  assert.match(inbox.at(-1)!, /Your Access Bureau Currency Exchange Order Received/);
 });
 
 test("2: manager accepts; customer gets branch and visit details", async () => {
@@ -251,6 +251,17 @@ test("order tabs: each open order is in exactly one stage, counts match the list
   assert.ok(!R.isView("constructor") && !R.isView("all; drop table x") && R.isView("review"));
 });
 
+test("customer emails say order; the wording change keeps text edited by Head Office", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { TEMPLATES } = await import("../src/lib/email");
+  for (const t of Object.values(TEMPLATES)) assert.doesNotMatch(t.subject + t.body, /request/i);
+  const before = await one("select subject, body from email_templates where key='info_required'");
+  await pool().query("update email_templates set body='Hi! About request {{reference}}: our own words' where key='info_required'");
+  await pool().query(readFileSync("db/migrations/005_emails_say_order.sql", "utf8"));
+  assert.equal((await one("select body from email_templates where key='info_required'")).body, "Hi! About order {{reference}}: our own words");
+  await pool().query("update email_templates set subject=$1, body=$2 where key='info_required'", [before.subject, before.body]);
+});
+
 test("the visitor's address cannot be faked with a header", async () => {
   const { visitorIp } = await import("../src/lib/limits");
   assert.equal(visitorIp("1.1.1.1, 203.0.113.9", 1), "203.0.113.9"); // 1.1.1.1 was typed in by the visitor
@@ -393,7 +404,7 @@ test("ExchangeRates.dev: live rates first, daily as backup, bad or old data is n
 test("setup can be run again on a live database without changing it", async () => {
   await A.saveOrderSettings(boss, { ...SET, sell: "12" });
   await setupDatabase({});
-  assert.deepEqual(await rows("select name from schema_migrations order by name"), [{ name: "001_rates_and_ordering.sql" }, { name: "002_multi_currency_orders.sql" }, { name: "003_branch_map_position.sql" }, { name: "004_rate_limits.sql" }]);
+  assert.deepEqual(await rows("select name from schema_migrations order by name"), [{ name: "001_rates_and_ordering.sql" }, { name: "002_multi_currency_orders.sql" }, { name: "003_branch_map_position.sql" }, { name: "004_rate_limits.sql" }, { name: "005_emails_say_order.sql" }]);
   assert.equal((await one("select value from settings where key='sell_lock_hours'")).value, "12");
   await A.saveOrderSettings(boss, SET);
 });

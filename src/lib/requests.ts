@@ -397,7 +397,7 @@ export function assignBranch(user: User, id: number, branchId: number, reason: s
     await notify(c, id, branchId, `Order ${r.reference} assigned to your branch`);
     const moved = await getRequest(user, id, c);
     await queueEmail(c, "contact_customer", id, r.customer_email, mailVars(moved, {
-      message: `Your request is now with ${moved.branch_name}, ${moved.branch_address}. The branch will confirm your visit.`,
+      message: `Your order is now with ${moved.branch_name}, ${moved.branch_address}. The branch will confirm your visit.`,
     }));
   });
 }

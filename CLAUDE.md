@@ -166,7 +166,7 @@ changing one in `email.ts` also needs a migration. Back up first, and ask before
 
 ## Staff screens
 
-- Staff see the word **Order**, never "request". The code, database, permissions and `/panel/requests` address keep "request".
+- Staff and customers (website and emails) see the word **Order**, never "request". The code, database, permissions and `/panel/requests` address keep "request".
 - Restyled so far: login, menu, orders list and order page. The other screens still have the plain style; match these.
 - A new status also needs a place in `VIEWS` (`requests.ts`) and a badge colour in `panel.css`.
 
